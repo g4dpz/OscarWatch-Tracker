@@ -263,6 +263,14 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     private int _rotatorNetworkPort = RotatorSettings.DefaultNetworkPort;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRotatorNetworkTestStatus))]
+    private string _rotatorNetworkTestStatus = "";
+
+    public bool HasRotatorNetworkTestStatus => !string.IsNullOrEmpty(RotatorNetworkTestStatus);
+
+    private int _rotatorNetworkTestRequestId;
+
+    [ObservableProperty]
     private double _rotatorTrackStartElevationDeg = -3;
 
     [ObservableProperty]
@@ -1780,6 +1788,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 ? RotatorSettings.DefaultNetworkHost
                 : rotator.NetworkHost.Trim();
             RotatorNetworkPort = ResolveRotatorNetworkPortForSave(rotator.Type, rotator.NetworkPort);
+            ClearRotatorNetworkTestStatus();
             SelectedAzimuthRangeChoice = AzimuthRangeChoices.FirstOrDefault(o => o.Value == rotator.AzimuthRange)
                 ?? AzimuthRangeChoices[1];
             SelectedElevationRangeChoice = ElevationRangeChoices.FirstOrDefault(o => o.Value == rotator.ElevationRange)
@@ -2152,6 +2161,54 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     {
         DownlinkNetworkHost = RigEndpointSettings.SdrRigCtlDefaultHost;
         DownlinkNetworkPort = RigEndpointSettings.SdrConnectRigCtlPort;
+    }
+
+    [RelayCommand]
+    public async Task TestRotatorNetworkConnectionAsync()
+    {
+        var requestId = ++_rotatorNetworkTestRequestId;
+        var host = RotatorNetworkHost?.Trim() ?? "";
+        var port = RotatorNetworkPort;
+
+        if (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535)
+        {
+            RotatorNetworkTestStatus = _l.Get("Settings.Rotator.NetworkEnterHostPort");
+            return;
+        }
+
+        var type = SelectedRotatorTypeChoice?.Value ?? RotatorType.YaesuGs232;
+        var transport = type is RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.RotCtlTcp or RotatorType.GreenHeronRt21
+            ? RotatorTransportKind.Serial
+            : SelectedRotatorTransportChoice?.Value ?? RotatorTransportKind.Serial;
+        var draft = new RotatorSettings
+        {
+            Type = type,
+            TransportKind = transport,
+            NetworkHost = host,
+            NetworkPort = port,
+            AzimuthOnly = RotatorAzimuthOnly,
+            CommandGapMs = RotatorCommandGapMs,
+            AzimuthRange = SelectedAzimuthRangeChoice?.Value ?? RotatorAzimuthRange.Deg450,
+            ElevationRange = SelectedElevationRangeChoice?.Value ?? RotatorElevationRange.Deg180
+        };
+
+        RotatorNetworkTestStatus = _l.Get("Settings.Rotator.NetworkTesting");
+
+        var result = await Task.Run(() => RotatorNetworkConnectionTester.Test(draft)).ConfigureAwait(true);
+
+        if (requestId != _rotatorNetworkTestRequestId)
+            return;
+
+        RotatorNetworkTestStatus = result.Outcome switch
+        {
+            RotatorConnectionTestOutcome.ConnectedWithPosition when result.ElevationDeg is null =>
+                _l.Get("Settings.Rotator.NetworkConnectionOkAzOnly", result.AzimuthDeg!),
+            RotatorConnectionTestOutcome.ConnectedWithPosition =>
+                _l.Get("Settings.Rotator.NetworkConnectionOkPosition", result.AzimuthDeg!, result.ElevationDeg!),
+            RotatorConnectionTestOutcome.ConnectedNoPosition =>
+                _l.Get("Settings.Rotator.NetworkConnectionNoPosition"),
+            _ => _l.Get("Settings.Rotator.NetworkConnectionFailed", result.ErrorMessage ?? "")
+        };
     }
 
     [RelayCommand]
@@ -2548,6 +2605,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     partial void OnSelectedRotatorTypeChoiceChanged(RotatorTypeOption? value)
     {
         NotifyRotatorConnectionVisibility();
+        ClearRotatorNetworkTestStatus();
 
         if (_isSynchronizing || value is null)
             return;
@@ -2595,8 +2653,20 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     partial void OnSelectedRotatorTransportChoiceChanged(RotatorTransportOption? value)
     {
         NotifyRotatorConnectionVisibility();
+        ClearRotatorNetworkTestStatus();
         if (!_isSynchronizing)
             RefreshComPortConflictIfReady();
+    }
+
+    partial void OnRotatorNetworkHostChanged(string value) => ClearRotatorNetworkTestStatus();
+
+    partial void OnRotatorNetworkPortChanged(int value) => ClearRotatorNetworkTestStatus();
+
+    private void ClearRotatorNetworkTestStatus()
+    {
+        _rotatorNetworkTestRequestId++;
+        if (!string.IsNullOrEmpty(RotatorNetworkTestStatus))
+            RotatorNetworkTestStatus = "";
     }
 
     private void NotifyRotatorConnectionVisibility()
