@@ -3577,6 +3577,9 @@ Duración: {4}</value>
   <data name="Settings.Rotator.TypeNote.AntRunner">
     <value>MuseLab AntRunner por USB. Oriéntelo al norte y nivélelo antes de encenderlo.</value>
   </data>
+  <data name="Settings.Rotator.TypeNote.RotCtlTcp">
+    <value>Hamlib rotctld por TCP (puerto predeterminado 4533), incluidos adaptadores de red compatibles como el G-5500 Hamlib Adaptor.</value>
+  </data>
   <data name="Settings.Rotator.AzimuthOnly">
     <value>Solo acimut</value>
   </data>
@@ -3621,6 +3624,9 @@ Duración: {4}</value>
   </data>
   <data name="Settings.Rotator.NetworkNoteSpidMd01">
     <value>OscarWatch se conecta como cliente TCP al puerto Ethernet del MD-01 / MD-02. En el controlador, ponga MOTOR CONFIGURATION en ETH y el protocolo en SPID ROT2. El puerto TCP predeterminado es 23. Solo puede conectarse un cliente a la vez. Se recomienda firmware 1.2507 o posterior.</value>
+  </data>
+  <data name="Settings.Rotator.NetworkNoteRotCtlTcp">
+    <value>OscarWatch se conecta como cliente TCP mediante el protocolo Hamlib rotctld (p / P / S). El puerto TCP predeterminado es 4533. Funciona con Hamlib rotctld y adaptadores de red compatibles como el G-5500 Hamlib Adaptor.</value>
   </data>
   <data name="Settings.Rotator.SmartAzimuth">
     <value>Acimut inteligente 450° (ruta más corta por el norte)</value>

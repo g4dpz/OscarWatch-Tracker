@@ -361,6 +361,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         RotatorType.UrcTcp => _l.Get("Settings.Rotator.TypeNote.Urc"),
         RotatorType.GreenHeronRt21 => _l.Get("Settings.Rotator.TypeNote.GreenHeron"),
         RotatorType.AntRunner => _l.Get("Settings.Rotator.TypeNote.AntRunner"),
+        RotatorType.RotCtlTcp => _l.Get("Settings.Rotator.TypeNote.RotCtlTcp"),
         _ => _l.Get("Settings.Rotator.TypeNote.Gs232")
     };
 
@@ -374,7 +375,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
     public bool ShowRotatorTransportFields =>
         SelectedRotatorTypeChoice?.Value is not (
-            RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.GreenHeronRt21);
+            RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.RotCtlTcp or RotatorType.GreenHeronRt21);
 
     public bool ShowRotatorSerialFields =>
         ShowRotatorTransportFields
@@ -384,7 +385,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         SelectedRotatorTypeChoice?.Value == RotatorType.GreenHeronRt21;
 
     public bool ShowRotatorNetworkFields =>
-        SelectedRotatorTypeChoice?.Value is RotatorType.UrcTcp or RotatorType.SpidMd01
+        SelectedRotatorTypeChoice?.Value is RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.RotCtlTcp
         || (ShowRotatorTransportFields
             && SelectedRotatorTransportChoice?.Value == RotatorTransportKind.Tcp);
 
@@ -393,6 +394,9 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
     public bool ShowRotatorSpidMd01NetworkNote =>
         SelectedRotatorTypeChoice?.Value == RotatorType.SpidMd01;
+
+    public bool ShowRotatorRotCtlNetworkNote =>
+        SelectedRotatorTypeChoice?.Value == RotatorType.RotCtlTcp;
 
     public bool ShowRotatorTcpSerialNetworkNote =>
         ShowRotatorTransportFields
@@ -1072,6 +1076,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             new(RotatorType.EasyComm, "EasyComm"),
             new(RotatorType.Saebrt, "SAEBRTrack"),
             new(RotatorType.UrcTcp, "OZ9AAR URC (TCP)"),
+            new(RotatorType.RotCtlTcp, "Hamlib rotctld (TCP)"),
             new(RotatorType.GreenHeronRt21, "Green Heron RT-21 Az-El"),
             new(RotatorType.AntRunner, "AntRunner (GRBL)")
         ];
@@ -1448,7 +1453,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             Enabled = RotatorEnabled,
             Type = SelectedRotatorTypeChoice?.Value ?? RotatorType.YaesuGs232,
             TransportKind = SelectedRotatorTypeChoice?.Value is
-                RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.GreenHeronRt21
+                RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.RotCtlTcp or RotatorType.GreenHeronRt21
                 ? RotatorTransportKind.Serial
                 : SelectedRotatorTransportChoice?.Value ?? RotatorTransportKind.Serial,
             Port = SelectedComPort ?? "",
@@ -1774,9 +1779,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             RotatorNetworkHost = string.IsNullOrWhiteSpace(rotator.NetworkHost)
                 ? RotatorSettings.DefaultNetworkHost
                 : rotator.NetworkHost.Trim();
-            RotatorNetworkPort = rotator.NetworkPort is > 0 and <= 65535
-                ? rotator.NetworkPort
-                : RotatorSettings.DefaultNetworkPort;
+            RotatorNetworkPort = ResolveRotatorNetworkPortForSave(rotator.Type, rotator.NetworkPort);
             SelectedAzimuthRangeChoice = AzimuthRangeChoices.FirstOrDefault(o => o.Value == rotator.AzimuthRange)
                 ?? AzimuthRangeChoices[1];
             SelectedElevationRangeChoice = ElevationRangeChoices.FirstOrDefault(o => o.Value == rotator.ElevationRange)
@@ -2526,7 +2529,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             Enabled = RotatorEnabled,
             Type = SelectedRotatorTypeChoice?.Value ?? RotatorType.YaesuGs232,
             TransportKind = SelectedRotatorTypeChoice?.Value is
-                RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.GreenHeronRt21
+                RotatorType.UrcTcp or RotatorType.SpidMd01 or RotatorType.RotCtlTcp or RotatorType.GreenHeronRt21
                 ? RotatorTransportKind.Serial
                 : SelectedRotatorTransportChoice?.Value ?? RotatorTransportKind.Serial,
             Port = SelectedComPort ?? "",
@@ -2569,13 +2572,18 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         }
         else if (value.Value == RotatorType.SpidMd01)
         {
-            if (RotatorNetworkPort == RotatorSettings.DefaultNetworkPort || RotatorNetworkPort <= 0)
+            if (RotatorNetworkPort is RotatorSettings.DefaultNetworkPort or RotatorSettings.DefaultRotCtlNetworkPort or <= 0)
                 RotatorNetworkPort = RotatorSettings.DefaultSpidMd01NetworkPort;
         }
         else if (value.Value == RotatorType.UrcTcp)
         {
-            if (RotatorNetworkPort == RotatorSettings.DefaultSpidMd01NetworkPort || RotatorNetworkPort <= 0)
+            if (RotatorNetworkPort is RotatorSettings.DefaultSpidMd01NetworkPort or RotatorSettings.DefaultRotCtlNetworkPort or <= 0)
                 RotatorNetworkPort = RotatorSettings.DefaultNetworkPort;
+        }
+        else if (value.Value == RotatorType.RotCtlTcp)
+        {
+            if (RotatorNetworkPort is RotatorSettings.DefaultNetworkPort or RotatorSettings.DefaultSpidMd01NetworkPort or <= 0)
+                RotatorNetworkPort = RotatorSettings.DefaultRotCtlNetworkPort;
         }
 
         if (!_isSynchronizing)
@@ -2599,6 +2607,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ShowRotatorNetworkFields));
         OnPropertyChanged(nameof(ShowRotatorUrcNetworkNote));
         OnPropertyChanged(nameof(ShowRotatorSpidMd01NetworkNote));
+        OnPropertyChanged(nameof(ShowRotatorRotCtlNetworkNote));
         OnPropertyChanged(nameof(ShowRotatorTcpSerialNetworkNote));
         OnPropertyChanged(nameof(RotatorTypeNote));
         OnPropertyChanged(nameof(RotatorParkElevationMinimum));
@@ -2630,9 +2639,12 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         if (port is > 0 and <= 65535)
             return port;
 
-        return type == RotatorType.SpidMd01
-            ? RotatorSettings.DefaultSpidMd01NetworkPort
-            : RotatorSettings.DefaultNetworkPort;
+        return type switch
+        {
+            RotatorType.SpidMd01 => RotatorSettings.DefaultSpidMd01NetworkPort,
+            RotatorType.RotCtlTcp => RotatorSettings.DefaultRotCtlNetworkPort,
+            _ => RotatorSettings.DefaultNetworkPort
+        };
     }
 
     partial void OnSelectedAzimuthRangeChoiceChanged(RotatorAzimuthOption? value)
