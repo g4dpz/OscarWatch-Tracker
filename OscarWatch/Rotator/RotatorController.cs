@@ -35,6 +35,9 @@ public sealed class RotatorController : IRotatorController, IDisposable
     /// <summary>Clock for the no-feedback overlap unwind wait. Tests replace it.</summary>
     internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
 
+    /// <summary>Maximum wait for an active network probe on the worker thread. Tests can shorten it.</summary>
+    internal TimeSpan ActiveProbeWaitTimeout { get; set; } = CommandWaitTimeout;
+
     private readonly Func<RotatorSettings, IRotatorDriver>? _driverFactory;
     private readonly IOrbitPropagator? _propagator;
     private readonly ISettingsService? _settingsService;
@@ -159,7 +162,16 @@ public sealed class RotatorController : IRotatorController, IDisposable
             return null;
         }
 
-        return completed.Wait(CommandWaitTimeout) ? command.ProbeResult : null;
+        if (!completed.Wait(ActiveProbeWaitTimeout))
+        {
+            return new RotatorConnectionTestResult(
+                RotatorConnectionTestOutcome.Failed,
+                null,
+                null,
+                "Timed out waiting for the active rotator session.");
+        }
+
+        return command.ProbeResult;
     }
 
     /// <summary>Enqueue latest pass/settings for the rotator thread (~1 Hz from UI).</summary>
@@ -1314,7 +1326,7 @@ public sealed class RotatorController : IRotatorController, IDisposable
 
         try
         {
-            var (az, el) = _rotator.GetPosition();
+            var (az, el) = _rotator.ProbePosition();
             if (az is not null)
                 _displayAzimuth = az;
             if (_connectedAzimuthOnly)
