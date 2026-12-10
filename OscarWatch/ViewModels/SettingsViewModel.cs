@@ -36,6 +36,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     private readonly ISatelliteLinkBroadcastService _satelliteLink;
     private readonly ISatelliteStatusReportService _satelliteStatus;
     private readonly ISolarFluxService? _solarFluxService;
+    private readonly IRotatorController? _rotatorController;
     private readonly FlexDiscoveryService _flexDiscovery = new();
     private readonly GroundStation _draft = new();
     private bool _isSynchronizing;
@@ -968,7 +969,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         ISatelliteLinkBroadcastService satelliteLink,
         ISatelliteStatusReportService satelliteStatus,
         OscarWatch.Core.Recording.FfmpegLocator? ffmpegLocator = null,
-        ISolarFluxService? solarFluxService = null)
+        ISolarFluxService? solarFluxService = null,
+        IRotatorController? rotatorController = null)
     {
         _l = localization;
         DownlinkKenwood = new KenwoodHfLegSettingsViewModel(localization, () => DualRadioEnabled);
@@ -1027,6 +1029,7 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         _satelliteLink = satelliteLink;
         _satelliteStatus = satelliteStatus;
         _solarFluxService = solarFluxService;
+        _rotatorController = rotatorController;
         _ffmpegLocator = ffmpegLocator ?? new OscarWatch.Core.Recording.FfmpegLocator();
         LanguageOptions =
         [
@@ -2194,7 +2197,9 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
 
         RotatorNetworkTestStatus = _l.Get("Settings.Rotator.NetworkTesting");
 
-        var result = await Task.Run(() => RotatorNetworkConnectionTester.Test(draft)).ConfigureAwait(true);
+        var result = await Task.Run(() =>
+            _rotatorController?.TryProbeActiveNetworkConnection(draft)
+            ?? RotatorNetworkConnectionTester.Test(draft)).ConfigureAwait(true);
 
         if (requestId != _rotatorNetworkTestRequestId)
             return;
