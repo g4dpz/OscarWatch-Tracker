@@ -35,6 +35,9 @@ public sealed class RotatorController : IRotatorController, IDisposable
     /// <summary>Clock for the no-feedback overlap unwind wait. Tests replace it.</summary>
     internal Func<DateTime> UtcNow { get; set; } = static () => DateTime.UtcNow;
 
+    /// <summary>Maximum wait for an active network probe on the worker thread. Tests can shorten it.</summary>
+    internal TimeSpan ActiveProbeWaitTimeout { get; set; } = CommandWaitTimeout;
+
     private readonly Func<RotatorSettings, IRotatorDriver>? _driverFactory;
     private readonly IOrbitPropagator? _propagator;
     private readonly ISettingsService? _settingsService;
@@ -115,6 +118,61 @@ public sealed class RotatorController : IRotatorController, IDisposable
     {
         lock (_statusLock)
             return _positionStatus;
+    }
+
+    public RotatorConnectionTestResult? TryProbeActiveNetworkConnection(RotatorSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (!settings.UsesNetworkEndpoint || !settings.HasConfiguredEndpoint)
+            return null;
+
+        BlockingCollection<RotatorCommand>? queue;
+        lock (_workerStartLock)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _shutdownRequested || _worker is not { IsAlive: true })
+                return null;
+            queue = _commands;
+        }
+
+        if (queue is null)
+            return null;
+
+        var completion = new TaskCompletionSource<RotatorConnectionTestResult?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var command = new RotatorCommand(
+            RotatorCommandKind.ProbeActiveNetwork,
+            settings: new RotatorSettings
+            {
+                Type = settings.Type,
+                TransportKind = settings.TransportKind,
+                NetworkHost = settings.NetworkHost,
+                NetworkPort = settings.NetworkPort,
+                AzimuthOnly = settings.AzimuthOnly
+            })
+        {
+            ProbeCompletion = completion
+        };
+
+        try
+        {
+            queue.Add(command);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+
+        if (!completion.Task.Wait(ActiveProbeWaitTimeout))
+        {
+            return new RotatorConnectionTestResult(
+                RotatorConnectionTestOutcome.Failed,
+                null,
+                null,
+                "Timed out waiting for the active rotator session.");
+        }
+
+        return completion.Task.GetAwaiter().GetResult();
     }
 
     /// <summary>Enqueue latest pass/settings for the rotator thread (~1 Hz from UI).</summary>
@@ -333,6 +391,10 @@ public sealed class RotatorController : IRotatorController, IDisposable
                 case RotatorCommandKind.Drain:
                     break;
 
+                case RotatorCommandKind.ProbeActiveNetwork:
+                    command.ProbeCompletion?.TrySetResult(ProbeActiveNetworkOnWorker(command.Settings));
+                    break;
+
                 case RotatorCommandKind.Shutdown:
                     _shutdownRequested = true;
                     break;
@@ -341,6 +403,7 @@ public sealed class RotatorController : IRotatorController, IDisposable
         finally
         {
             RefreshPositionSnapshot();
+            command.ProbeCompletion?.TrySetResult(null);
             command.Completed?.Set();
         }
 
@@ -915,7 +978,10 @@ public sealed class RotatorController : IRotatorController, IDisposable
     {
         if (settings.UsesNetworkEndpoint)
         {
-            return string.Equals(_connectedNetworkHost, settings.NetworkHost, StringComparison.OrdinalIgnoreCase)
+            return string.Equals(
+                    (_connectedNetworkHost ?? "").Trim(),
+                    (settings.NetworkHost ?? "").Trim(),
+                    StringComparison.OrdinalIgnoreCase)
                 && _connectedNetworkPort == settings.NetworkPort;
         }
 
@@ -1249,6 +1315,49 @@ public sealed class RotatorController : IRotatorController, IDisposable
         && current is { } now
         && Math.Abs(now - before) >= StillSlewingThresholdDeg;
 
+    private RotatorConnectionTestResult? ProbeActiveNetworkOnWorker(RotatorSettings settings)
+    {
+        if (_rotator is null
+            || !_connectedUsesNetworkEndpoint
+            || !ConnectionIdentityMatches(settings))
+        {
+            return null;
+        }
+
+        if (_connectedType != settings.Type || _connectedAzimuthOnly != settings.IsAzimuthOnly)
+        {
+            return new RotatorConnectionTestResult(
+                RotatorConnectionTestOutcome.Failed,
+                null,
+                null,
+                "Endpoint is already connected with a different rotator configuration.");
+        }
+
+        try
+        {
+            var (az, el) = _rotator.ProbePosition();
+            if (az is not null)
+                _displayAzimuth = az;
+            if (_connectedAzimuthOnly)
+                _displayElevation = null;
+            else if (el is not null)
+                _displayElevation = el;
+
+            return RotatorNetworkConnectionTester.BuildPositionResult(settings, az, el);
+        }
+        catch (Exception ex)
+        {
+            RotatorTrace.Event($"Active network probe failed: {ex.GetType().Name}: {ex.Message}. Closing the connection.");
+            Log.Debug(ex, "Rotator active network probe failed");
+            TearDownRotator();
+            return new RotatorConnectionTestResult(
+                RotatorConnectionTestOutcome.Failed,
+                null,
+                null,
+                ex.Message);
+        }
+    }
+
     private enum RotatorCommandKind
     {
         PublishTarget,
@@ -1261,6 +1370,7 @@ public sealed class RotatorController : IRotatorController, IDisposable
         SetActivePass,
         Disconnect,
         Drain,
+        ProbeActiveNetwork,
         Shutdown
     }
 
@@ -1292,5 +1402,6 @@ public sealed class RotatorController : IRotatorController, IDisposable
         public double? ElevationDeg { get; }
         public PassInfo? PassInfo { get; }
         public ManualResetEventSlim? Completed { get; set; }
+        public TaskCompletionSource<RotatorConnectionTestResult?>? ProbeCompletion { get; set; }
     }
 }

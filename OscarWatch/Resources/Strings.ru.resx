@@ -3715,6 +3715,9 @@ LOS: {2}
   <data name="Settings.Rotator.TypeNote.AntRunner">
     <value>MuseLab AntRunner по USB. Перед включением направьте на север и выставьте по горизонту.</value>
   </data>
+  <data name="Settings.Rotator.TypeNote.RotCtlTcp">
+    <value>Hamlib rotctld по TCP (порт по умолчанию 4533), включая совместимые сетевые адаптеры, такие как G-5500 Hamlib Adaptor.</value>
+  </data>
   <data name="Settings.Rotator.AzimuthOnly">
     <value>Только азимут</value>
   </data>
@@ -3759,6 +3762,30 @@ LOS: {2}
   </data>
   <data name="Settings.Rotator.NetworkNoteSpidMd01">
     <value>OscarWatch подключается как TCP-клиент к Ethernet-порту MD-01 / MD-02. На контроллере задайте MOTOR CONFIGURATION = ETH и протокол SPID ROT2. Порт TCP по умолчанию 23. Одновременно может быть подключён только один клиент. Рекомендуется прошивка 1.2507 или новее.</value>
+  </data>
+  <data name="Settings.Rotator.NetworkNoteRotCtlTcp">
+    <value>OscarWatch подключается как TCP-клиент по протоколу Hamlib rotctld (p / P / S). TCP-порт по умолчанию — 4533. Работает с Hamlib rotctld и совместимыми сетевыми адаптерами, такими как G-5500 Hamlib Adaptor.</value>
+  </data>
+  <data name="Settings.Rotator.TestConnection">
+    <value>Проверить подключение</value>
+  </data>
+  <data name="Settings.Rotator.NetworkTesting">
+    <value>Проверка подключения…</value>
+  </data>
+  <data name="Settings.Rotator.NetworkEnterHostPort">
+    <value>Введите хост и корректный TCP-порт (1–65535).</value>
+  </data>
+  <data name="Settings.Rotator.NetworkConnectionOkPosition">
+    <value>Подключено (Аз {0}°, Эл {1}°).</value>
+  </data>
+  <data name="Settings.Rotator.NetworkConnectionOkAzOnly">
+    <value>Подключено (Аз {0}°).</value>
+  </data>
+  <data name="Settings.Rotator.NetworkConnectionNoPosition">
+    <value>Подключено, но ответ о положении не получен.</value>
+  </data>
+  <data name="Settings.Rotator.NetworkConnectionFailed">
+    <value>Ошибка подключения: {0}</value>
   </data>
   <data name="Settings.Rotator.SmartAzimuth">
     <value>Умный азимут 450° (кратчайший путь через север)</value>
