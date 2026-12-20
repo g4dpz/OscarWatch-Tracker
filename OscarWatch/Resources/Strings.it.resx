@@ -8848,4 +8848,19 @@ Ultima versione: {1} ({2})</value>
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>Span automatico</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>Audio RX</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>Vol</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>Uscita</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>Predefinito di sistema</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>Errore audio: {0}</value>
+  </data>
 </root>

@@ -8848,4 +8848,19 @@ LOS: {2}
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>Авто-обзор</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>Звук RX</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>Громк.</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>Выход</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>По умолчанию</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>Ошибка звука: {0}</value>
+  </data>
 </root>

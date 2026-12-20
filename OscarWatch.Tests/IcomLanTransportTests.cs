@@ -329,6 +329,50 @@ public sealed class IcomLanTransportTests
         Assert.Empty(buffer);
     }
 
+    [Fact]
+    public async Task Rx_audio_streams_on_demand_without_disrupting_cat_or_scope()
+    {
+        using var radio = new FakeIcomLanRadio { FrequencyHz = 145_950_000 };
+        using var driver = new IcomIc9700Driver(
+            () => CreateTransport(radio), "127.0.0.1", "A2", catDelayMs: 0);
+
+        driver.Open();
+        Assert.True(driver.SupportsRxAudio);
+        Assert.Equal(0, radio.AudioHandshakes);
+
+        var receivedAudioBytes = 0;
+        driver.RxAudioPcmReceived += chunk => Interlocked.Add(ref receivedAudioBytes, chunk.Length);
+
+        Assert.True(driver.TrySetRxAudioEnabled(true));
+        Assert.True(SpinWait.SpinUntil(() => radio.AudioHandshakes >= 1, TimeSpan.FromSeconds(2)));
+
+        var samplePcm = new byte[960];
+        for (var i = 0; i < samplePcm.Length; i++)
+            samplePcm[i] = (byte)(i & 0xFF);
+
+        var sender = Task.Run(() =>
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                radio.SendRxAudio(samplePcm);
+                Thread.Sleep(5);
+            }
+        });
+
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(145_950_000, driver.ReadFrequencyHz(RigVfo.Main));
+
+        await sender.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref receivedAudioBytes) >= 10 * samplePcm.Length, TimeSpan.FromSeconds(2)),
+            $"Expected >= {10 * samplePcm.Length} audio bytes, got {Volatile.Read(ref receivedAudioBytes)}");
+
+        Assert.True(driver.TrySetRxAudioEnabled(false));
+        Assert.True(SpinWait.SpinUntil(() => radio.AudioDisconnects >= 1, TimeSpan.FromSeconds(2)));
+
+        // CAT remains fully operational after closing the audio stream.
+        Assert.Equal(145_950_000, driver.ReadFrequencyHz(RigVfo.Main));
+    }
+
     private static IcomLanTransport CreateTransport(FakeIcomLanRadio radio) =>
         new("127.0.0.1", radio.ControlPort, radio.User, radio.Password, Ic9700Civ, 0, FastTimings);
 
@@ -339,6 +383,7 @@ public sealed class IcomLanTransportTests
 
         private readonly Endpoint _control;
         private readonly Endpoint _civ;
+        private readonly Endpoint _audio;
         private readonly byte[] _authId = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
         private readonly byte[] _replyId = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
         private volatile bool _disposed;
@@ -347,13 +392,18 @@ public sealed class IcomLanTransportTests
         private int _controlDisconnects;
         private int _civOpens;
         private int _civCloses;
+        private int _audioHandshakes;
+        private int _audioDisconnects;
+        private int _audioSendSeq;
 
         public FakeIcomLanRadio()
         {
             _control = new Endpoint();
             _civ = new Endpoint();
+            _audio = new Endpoint();
             new Thread(() => Serve(_control, HandleControl)) { IsBackground = true }.Start();
             new Thread(() => Serve(_civ, HandleCiv)) { IsBackground = true }.Start();
+            new Thread(() => Serve(_audio, HandleAudio)) { IsBackground = true }.Start();
         }
 
         public int ControlPort => _control.Port;
@@ -368,6 +418,8 @@ public sealed class IcomLanTransportTests
         public int ControlDisconnects => Volatile.Read(ref _controlDisconnects);
         public int CivOpens => Volatile.Read(ref _civOpens);
         public int CivCloses => Volatile.Read(ref _civCloses);
+        public int AudioHandshakes => Volatile.Read(ref _audioHandshakes);
+        public int AudioDisconnects => Volatile.Read(ref _audioDisconnects);
 
         public void SendControlDisconnect() =>
             _control.Send(IcomLanPackets.Control(IcomLanPackets.TypeDisconnect, 0, RadioSid, _control.ClientSid));
@@ -379,11 +431,20 @@ public sealed class IcomLanTransportTests
             _civ.Send(packet);
         }
 
+        public void SendRxAudio(ReadOnlySpan<byte> pcmBytes)
+        {
+            var sendSeq = (ushort)Interlocked.Increment(ref _audioSendSeq);
+            var packet = IcomLanPackets.AudioData(RadioSid, _audio.ClientSid, sendSeq, pcmBytes);
+            BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), _audio.NextSeq());
+            _audio.Send(packet);
+        }
+
         public void Dispose()
         {
             _disposed = true;
             _control.Socket.Dispose();
             _civ.Socket.Dispose();
+            _audio.Socket.Dispose();
         }
 
         private void Serve(Endpoint endpoint, Action<Endpoint, byte[]> handleData)
@@ -442,10 +503,15 @@ public sealed class IcomLanTransportTests
                     endpoint.Send(IcomLanPackets.Control(IcomLanPackets.TypeIAmHere, 0, RadioSid, endpoint.ClientSid));
                     break;
                 case IcomLanPackets.TypeAreYouReady:
+                    if (endpoint == _audio)
+                        Interlocked.Increment(ref _audioHandshakes);
                     endpoint.Send(IcomLanPackets.Control(IcomLanPackets.TypeAreYouReady, 1, RadioSid, endpoint.ClientSid));
                     break;
                 case IcomLanPackets.TypeDisconnect when endpoint == _control:
                     Interlocked.Increment(ref _controlDisconnects);
+                    break;
+                case IcomLanPackets.TypeDisconnect when endpoint == _audio:
+                    Interlocked.Increment(ref _audioDisconnects);
                     break;
             }
         }
@@ -480,6 +546,7 @@ public sealed class IcomLanTransportTests
 
                     var status = NewData(endpoint, IcomLanPackets.StatusLength);
                     BinaryPrimitives.WriteUInt16BigEndian(status.AsSpan(0x42), (ushort)_civ.Port);
+                    BinaryPrimitives.WriteUInt16BigEndian(status.AsSpan(0x46), (ushort)_audio.Port);
                     endpoint.Send(status);
 
                     if (BusyClient is not null)
@@ -520,6 +587,13 @@ public sealed class IcomLanTransportTests
             var packet = IcomLanPackets.CivData(RadioSid, endpoint.ClientSid, 0, reply);
             BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), endpoint.NextSeq());
             endpoint.Send(packet);
+        }
+
+        private void HandleAudio(Endpoint endpoint, byte[] p)
+        {
+            // Audio handshake & disconnect are tracked in Serve(); nothing else required for RX streaming tests.
+            _ = endpoint;
+            _ = p;
         }
 
         private byte[] ConnInfo(Endpoint endpoint, string client)

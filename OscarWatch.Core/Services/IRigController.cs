@@ -145,6 +145,21 @@ public interface IRigController
     {
     }
 
+    /// <summary>True when the currently connected rig can stream network receive audio (48 kHz mono PCM16LE).</summary>
+    bool IsRxAudioAvailable => false;
+
+    /// <summary>Raised on the audio receive thread whenever a 48 kHz mono PCM16LE RX audio chunk arrives.</summary>
+    event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Enable or disable the network receive audio stream on the connected rig.</summary>
+    void SetRxAudioEnabled(bool enabled)
+    {
+    }
+
     /// <summary>Directly set the Main/receive VFO frequency in Hz (used by RF scope click-to-tune when not tracking a linear passband).</summary>
     void SetMainFrequencyHz(long hz)
     {

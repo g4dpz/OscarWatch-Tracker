@@ -34,6 +34,8 @@ internal static class IcomLanPackets
     public const byte CivDataMarker = 0xC1;
     public const byte CivOpenCloseMarker = 0xC0;
     public const int CivDataOffset = 0x15;
+    public const int AudioHeaderLength = 0x18;
+    public const ushort AudioIdent = 0x0080;
 
     /// <summary>CI-V controller address used by network clients (RS-BA1, wfview).</summary>
     public const byte ControllerAddress = 0xE0;
@@ -193,6 +195,51 @@ internal static class IcomLanPackets
 
         frame = packet.AsSpan(CivDataOffset, length);
         return true;
+    }
+
+    /// <summary>Extracts the granted UDP audio port from a radio <c>Status</c> (0x50-byte) packet, when present.</summary>
+    public static bool TryReadAudioPortFromStatus(ReadOnlySpan<byte> statusPacket, out int audioPort)
+    {
+        audioPort = 0;
+        if (!IsDataPacket(statusPacket, StatusLength))
+            return false;
+
+        var port = BinaryPrimitives.ReadUInt16BigEndian(statusPacket.Slice(0x46, 2));
+        if (port == 0)
+            return false;
+
+        audioPort = port;
+        return true;
+    }
+
+    /// <summary>
+    /// Extracts the raw PCM16LE audio payload from an Icom RS-BA1 UDP audio datagram
+    /// (24-byte header: 16-byte common header + ident + sendSeq + reserved + BE16 datalen).
+    /// </summary>
+    public static bool TryGetAudioPayload(byte[] packet, out ReadOnlySpan<byte> pcmBytes)
+    {
+        pcmBytes = default;
+        if (packet.Length <= AudioHeaderLength || !IsType(packet, TypeData))
+            return false;
+
+        var dataLen = BinaryPrimitives.ReadUInt16BigEndian(packet.AsSpan(0x16, 2));
+        if (dataLen == 0 || (dataLen & 1) != 0 || AudioHeaderLength + dataLen > packet.Length)
+            return false;
+
+        pcmBytes = packet.AsSpan(AudioHeaderLength, dataLen);
+        return true;
+    }
+
+    /// <summary>Builds a 24-byte-header RS-BA1 UDP audio datagram carrying PCM16LE samples (used for TX and tests).</summary>
+    public static byte[] AudioData(uint localSid, uint remoteSid, ushort sendSeq, ReadOnlySpan<byte> pcmBytes)
+    {
+        var p = new byte[AudioHeaderLength + pcmBytes.Length];
+        WriteHeader(p, TypeData, 0, localSid, remoteSid);
+        BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(0x10, 2), AudioIdent);
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(0x12, 2), sendSeq);
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(0x16, 2), (ushort)pcmBytes.Length);
+        pcmBytes.CopyTo(p.AsSpan(AudioHeaderLength));
+        return p;
     }
 
     public static bool IsType(ReadOnlySpan<byte> packet, byte type) =>

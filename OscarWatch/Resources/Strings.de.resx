@@ -8848,4 +8848,19 @@ Aktuell: {1} ({2})</value>
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>Auto-Span</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>RX-Audio</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>Lautst.</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>Ausgang</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>Systemstandard</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>Audiofehler: {0}</value>
+  </data>
 </root>

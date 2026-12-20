@@ -3,6 +3,7 @@ using OscarWatch.Core.Models;
 using OscarWatch.Core.Radio;
 using OscarWatch.Core.Services;
 using OscarWatch.Localization;
+using OscarWatch.Recording;
 using OscarWatch.Rig;
 using OscarWatch.ViewModels;
 
@@ -82,8 +83,9 @@ public sealed class RfScopeOverlayAndViewModelTests
     public void ViewModel_manages_scope_lifecycle_coalesces_frames_and_routes_tuning()
     {
         using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
-        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true };
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsRxAudioAvailable = true };
         var settings = new StubSettingsService();
+        var audioPlayer = new StubLivePcmAudioPlayer();
         PassbandIndicatorState? activePassband = new(
             DownlinkMinKHz: 145_910.0,
             DownlinkMaxKHz: 145_970.0,
@@ -105,6 +107,7 @@ public sealed class RfScopeOverlayAndViewModelTests
         using var vm = new RfScopeViewModel(
             rig,
             settings,
+            audioPlayer,
             LocalizationService.Instance,
             frequencies: null,
             getPassbandState: () => activePassband,
@@ -182,6 +185,52 @@ public sealed class RfScopeOverlayAndViewModelTests
     }
 
     [Fact]
+    public void ViewModel_manages_rx_audio_lifecycle_device_switch_and_clean_stop_on_close()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsRxAudioAvailable = true };
+        var settings = new StubSettingsService();
+        var player = new StubLivePcmAudioPlayer { PeakLevelToReport = 0.65f };
+
+        using var vm = new RfScopeViewModel(
+            rig,
+            settings,
+            player,
+            LocalizationService.Instance,
+            frequencies: null,
+            getPassbandState: () => null,
+            getDownlinkDopplerKHz: () => 0,
+            getRadioReceiveKHz: () => null,
+            nudgePassbandHz: null);
+
+        vm.OnWindowOpened(startDispatcherTimer: false);
+        vm.ApplyOutputDevices([new AudioInputDevice("dev-headset", "USB Headset")]);
+        Assert.True(vm.IsRxAudioAvailable);
+        Assert.False(vm.IsRxAudioEnabled);
+
+        vm.IsRxAudioEnabled = true;
+        Assert.True(player.IsPlaying);
+        Assert.Equal([true], rig.RxAudioEnabledCalls);
+
+        rig.RaiseRxAudio([0x10, 0x20, 0x30, 0x40]);
+        Assert.Equal(4, player.BytesWritten);
+
+        vm.ProcessPendingTick();
+        Assert.Equal(65.0, vm.RxAudioLevelPercent, 1);
+
+        // Switching output device while streaming restarts player on the new device.
+        vm.SelectedOutputDevice = vm.OutputDevices.Single(d => d.Id == "dev-headset");
+        Assert.Equal("dev-headset", player.LastDeviceId);
+        Assert.Equal(2, player.StartCalls);
+
+        // Closing the window cleanly stops playback and disables rig RX audio.
+        vm.OnWindowClosed();
+        Assert.False(vm.IsRxAudioEnabled);
+        Assert.False(player.IsPlaying);
+        Assert.Equal([true, false], rig.RxAudioEnabledCalls);
+    }
+
+    [Fact]
     public void RigController_enables_scope_on_connect_forwards_frames_tunes_main_and_disables_on_teardown()
     {
         var fakeDriver = new FakeScopeRigDriver();
@@ -256,20 +305,51 @@ public sealed class RfScopeOverlayAndViewModelTests
         public void Dispose() => IsConnected = false;
     }
 
+    private sealed class StubLivePcmAudioPlayer : ILivePcmAudioPlayer
+    {
+        public bool IsPlaying { get; private set; }
+        public float Volume { get; set; } = 0.8f;
+        public float PeakLevelToReport { get; set; }
+        public float PeakLevel => IsPlaying ? PeakLevelToReport : 0f;
+        public int StartCalls { get; private set; }
+        public string? LastDeviceId { get; private set; }
+        public int BytesWritten { get; private set; }
+
+        public IReadOnlyList<AudioInputDevice> GetOutputDevices() => [];
+
+        public void Start(string? deviceId, string? deviceDisplayName, int sourceSampleRate = IcomAudioJitterBuffer.DefaultSampleRate)
+        {
+            StartCalls++;
+            LastDeviceId = deviceId;
+            IsPlaying = true;
+        }
+
+        public void WritePcm16Le(ReadOnlySpan<byte> pcmBytes) => BytesWritten += pcmBytes.Length;
+
+        public void Stop() => IsPlaying = false;
+
+        public void Dispose() => Stop();
+    }
+
     private sealed class StubScopeRigController : IRigController
     {
         public bool IsSpectrumScopeAvailable { get; set; }
+        public bool IsRxAudioAvailable { get; set; }
         public List<bool> ScopeEnabledCalls { get; } = [];
+        public List<bool> RxAudioEnabledCalls { get; } = [];
         public List<(IcomScopeReceiver Receiver, long HalfSpanHz)> CenterSpanCalls { get; } = [];
         public double? LastPassbandDownlinkKHz { get; private set; }
         public long? LastDirectMainHz { get; private set; }
         public int? LastDirectMainNudgeHz { get; private set; }
 
         public event Action<IcomScopeFrame>? ScopeFrameReceived;
+        public event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived;
 
         public void RaiseFrame(IcomScopeFrame frame) => ScopeFrameReceived?.Invoke(frame);
+        public void RaiseRxAudio(byte[] pcmBytes) => RxAudioPcmReceived?.Invoke(pcmBytes);
 
         public void SetSpectrumScopeEnabled(bool enabled) => ScopeEnabledCalls.Add(enabled);
+        public void SetRxAudioEnabled(bool enabled) => RxAudioEnabledCalls.Add(enabled);
         public void SetSpectrumScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz) =>
             CenterSpanCalls.Add((receiver, halfSpanHz));
         public void SetPassbandSatelliteDownlinkKHz(double targetSatelliteDownlinkKHz) => LastPassbandDownlinkKHz = targetSatelliteDownlinkKHz;

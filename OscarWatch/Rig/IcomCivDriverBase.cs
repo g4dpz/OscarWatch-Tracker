@@ -581,6 +581,18 @@ public abstract class IcomCivDriverBase : IRigDriver
 
     public event Action<IcomScopeFrame>? ScopeFrameReceived;
 
+    public bool SupportsRxAudio => SupportsScopeProtocol && _transport?.SupportsAudioStream == true;
+
+    public event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived;
+
+    public bool TrySetRxAudioEnabled(bool enabled)
+    {
+        if (!SupportsRxAudio || _transport is null || !IsConnected)
+            return false;
+
+        return _transport.SetAudioStreamEnabled(enabled);
+    }
+
     public bool TrySetScopeDataOutput(bool enabled)
     {
         if (!SupportsSpectrumScope || _transport is null || !IsConnected)
@@ -626,15 +638,28 @@ public abstract class IcomCivDriverBase : IRigDriver
 
     private void AttachTransportEvents(IIcomCivTransport? transport)
     {
-        if (transport is not null && transport.SupportsUnsolicitedFrames)
+        if (transport is null)
+            return;
+
+        if (transport.SupportsUnsolicitedFrames)
             transport.UnsolicitedFrameReceived += OnUnsolicitedCivFrame;
+        if (transport.SupportsAudioStream)
+            transport.RxAudioPcmReceived += OnTransportRxAudioPcm;
     }
 
     private void DetachTransportEvents(IIcomCivTransport? transport)
     {
-        if (transport is not null && transport.SupportsUnsolicitedFrames)
+        if (transport is null)
+            return;
+
+        if (transport.SupportsUnsolicitedFrames)
             transport.UnsolicitedFrameReceived -= OnUnsolicitedCivFrame;
+        if (transport.SupportsAudioStream)
+            transport.RxAudioPcmReceived -= OnTransportRxAudioPcm;
     }
+
+    private void OnTransportRxAudioPcm(ReadOnlyMemory<byte> pcmBytes) =>
+        RxAudioPcmReceived?.Invoke(pcmBytes);
 
     private void OnUnsolicitedCivFrame(byte[] frame)
     {

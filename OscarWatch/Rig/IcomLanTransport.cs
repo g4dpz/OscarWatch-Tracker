@@ -39,9 +39,10 @@ internal sealed class IcomLanTimings
 }
 
 /// <summary>
-/// CI-V over Icom's network control protocol (RS-BA1), as used by the IC-9700, IC-705, IC-905 and IC-7300MK2.
-/// Opens the control stream (login, token, keepalive) and the CI-V stream. The audio stream is never opened.
-/// A dropped session leaves <see cref="IsOpen"/> false so <see cref="RigController"/> reconnects.
+/// CI-V and optional RX audio over Icom's network control protocol (RS-BA1), as used by the IC-9700,
+/// IC-705, IC-905 and IC-7300MK2. Opens the control stream (login, token, keepalive) and the CI-V stream;
+/// the audio UDP stream is opened on demand when requested. A dropped session leaves <see cref="IsOpen"/>
+/// false so <see cref="RigController"/> reconnects.
 /// </summary>
 internal sealed class IcomLanTransport : IIcomCivTransport
 {
@@ -63,18 +64,28 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _rxLock = new();
     private readonly object _authLock = new();
+    private readonly object _audioGate = new();
+    private readonly object _audioSeqLock = new();
     private readonly List<byte> _streamRx = [];
     private readonly Queue<byte[]> _replyFrames = new();
     private readonly HashSet<ushort> _recentCivSeqs = [];
     private readonly Queue<ushort> _recentCivSeqOrder = new();
+    private readonly IcomAudioPacketReorderer _audioReorderer = new();
+    private readonly List<ushort> _audioRetransmitScratch = new(8);
+    private readonly List<ReadOnlyMemory<byte>> _audioReadyScratch = new(8);
     private readonly byte[] _authId = new byte[6];
     private UdpStream? _control;
     private UdpStream? _civ;
+    private UdpStream? _audio;
+    private IPAddress? _resolvedAddress;
+    private int _audioPort;
+    private int _loggedFirstAudioHeader;
     private ushort _innerSeq;
     private ushort _civSeq;
     private Timer? _timer;
     private long _lastReauthTicks;
     private int _ticking;
+    private volatile bool _audioRequested;
     private volatile bool _open;
     private volatile bool _linkLost;
     private volatile bool _disposed;
@@ -102,6 +113,31 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     public bool SupportsUnsolicitedFrames => true;
 
     public event Action<byte[]>? UnsolicitedFrameReceived;
+
+    public bool SupportsAudioStream => true;
+
+    public event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived;
+
+    public bool SetAudioStreamEnabled(bool enabled)
+    {
+        _audioRequested = enabled;
+        lock (_audioGate)
+        {
+            if (!enabled)
+            {
+                CloseAudioLocked();
+                return true;
+            }
+
+            if (!IsOpen || _resolvedAddress is null || _audioPort <= 0)
+                return false;
+
+            if (_audio is { IsReady: true, RemoteDisconnected: false })
+                return true;
+
+            return OpenAudioLocked();
+        }
+    }
 
     /// <summary>Model name the radio reported during login (for example IC-9700).</summary>
     public string RadioName { get; private set; } = "";
@@ -238,7 +274,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         control.IdleEnabled = true;
         SendToken(control, IcomLanPackets.TokenRenew);
 
-        var civPort = WaitForStreamGrant(control);
+        var (civPort, audioPort) = WaitForStreamGrant(control);
 
         control.Handler = OnControlPacket;
         var civ = new UdpStream("CI-V", new IPEndPoint(address, civPort), _timings.PingIntervalMs);
@@ -256,19 +292,29 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         _civSeq = 0;
         civ.SendTracked(IcomLanPackets.CivOpenClose(civ.LocalSid, civ.RemoteSid, _civSeq++, open: true));
 
+        _resolvedAddress = address;
+        _audioPort = audioPort;
         _lastReauthTicks = Environment.TickCount64;
         _open = true;
         Log.Information(
-            "Icom LAN session open to {Radio} at {Endpoint} (CI-V port {CivPort})",
+            "Icom LAN session open to {Radio} at {Endpoint} (CI-V port {CivPort}, audio port {AudioPort})",
             string.IsNullOrEmpty(RadioName) ? "radio" : RadioName,
             Endpoint,
-            civPort);
+            civPort,
+            audioPort);
+
+        if (_audioRequested)
+        {
+            lock (_audioGate)
+                OpenAudioLocked();
+        }
     }
 
-    /// <summary>Token exchange and stream request. Returns the CI-V port the radio granted.</summary>
-    private int WaitForStreamGrant(UdpStream control)
+    /// <summary>Token exchange and stream request. Returns the CI-V and audio ports the radio granted.</summary>
+    private (int CivPort, int AudioPort) WaitForStreamGrant(UdpStream control)
     {
         var civPort = _controlPort + 1;
+        var audioPort = _controlPort + 2;
         byte[]? replyId = null;
         var authOk = false;
         var requested = false;
@@ -313,6 +359,10 @@ internal sealed class IcomLanTransport : IIcomCivTransport
                 var port = BinaryPrimitives.ReadUInt16BigEndian(p.AsSpan(0x42));
                 if (port > 0)
                     civPort = port;
+                if (IcomLanPackets.TryReadAudioPortFromStatus(p, out var grantedAudio))
+                    audioPort = grantedAudio;
+                else if (port > 0)
+                    audioPort = port + 1;
             }
             else if (IcomLanPackets.IsDataPacket(p, IcomLanPackets.ConnInfoLength) && p[0x60] == 0x01)
             {
@@ -331,7 +381,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
                     control.AdoptSessionIds(p);
                     if (p.AsSpan(0x1A, 6).IndexOfAnyExcept((byte)0) >= 0)
                         p.AsSpan(0x1A, 6).CopyTo(_authId);
-                    return civPort;
+                    return (civPort, audioPort);
                 }
             }
 
@@ -348,7 +398,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
                         RadioName,
                         _user,
                         civPort,
-                        civPort + 1));
+                        audioPort));
                 }
 
                 requested = true;
@@ -365,11 +415,20 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         {
             var control = _control;
             var civ = _civ;
+            var audio = _audio;
             var now = Environment.TickCount64;
             control?.Tick(now);
             civ?.Tick(now);
+            audio?.Tick(now);
             if (!_open || control is null || civ is null)
                 return;
+
+            if (audio is not null && (audio.RemoteDisconnected || now - audio.LastReceiveTicks > _timings.LinkTimeoutMs))
+            {
+                Log.Debug("Icom LAN audio stream to {Host}:{AudioPort} timed out or closed", _host, _audioPort);
+                lock (_audioGate)
+                    CloseAudioLocked();
+            }
 
             if (now - _lastReauthTicks >= _timings.ReauthIntervalMs)
             {
@@ -635,9 +694,121 @@ internal sealed class IcomLanTransport : IIcomCivTransport
             Monitor.PulseAll(_rxLock);
     }
 
+    private bool OpenAudioLocked()
+    {
+        CloseAudioLocked();
+        if (_resolvedAddress is null || _audioPort <= 0 || _disposed)
+            return false;
+
+        UdpStream? audio = null;
+        try
+        {
+            audio = new UdpStream("audio", new IPEndPoint(_resolvedAddress, _audioPort), _timings.PingIntervalMs);
+            if (!audio.Handshake(_timings.HandshakeTimeoutMs, _timings.HandshakeAttempts))
+            {
+                Log.Warning("Icom LAN audio handshake failed on {Host}:{AudioPort}", _host, _audioPort);
+                audio.Dispose();
+                return false;
+            }
+
+            audio.PingEnabled = true;
+            audio.IdleEnabled = true;
+            audio.Handler = OnAudioPacket;
+            Interlocked.Exchange(ref _loggedFirstAudioHeader, 0);
+            _audio = audio;
+            audio = null;
+            Log.Information("Icom LAN audio stream open to {Host}:{AudioPort}", _host, _audioPort);
+            return true;
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            Log.Warning(ex, "Failed to open Icom LAN audio stream on {Host}:{AudioPort}", _host, _audioPort);
+            audio?.Dispose();
+            return false;
+        }
+    }
+
+    private void CloseAudioLocked()
+    {
+        var audio = _audio;
+        _audio = null;
+        if (audio is not null)
+        {
+            if (audio.IsReady)
+                TrySend(audio.SendDisconnect);
+            audio.Dispose();
+        }
+
+        lock (_audioSeqLock)
+            _audioReorderer.Reset();
+    }
+
+    private void OnAudioPacket(byte[] packet)
+    {
+        if (Interlocked.Exchange(ref _loggedFirstAudioHeader, 1) == 0)
+        {
+            var headerLen = Math.Min(packet.Length, IcomLanPackets.AudioHeaderLength);
+            Log.Information(
+                "Icom LAN first audio packet: len={Length}, header={HeaderHex}",
+                packet.Length,
+                Convert.ToHexString(packet.AsSpan(0, headerLen)));
+        }
+
+        if (!IcomLanPackets.TryGetAudioPayload(packet, out var pcm))
+            return;
+
+        var seq = IcomLanPackets.Seq(packet);
+        var chunk = new ReadOnlyMemory<byte>(packet, IcomLanPackets.AudioHeaderLength, pcm.Length);
+        var now = Environment.TickCount64;
+        var audio = _audio;
+
+        lock (_audioSeqLock)
+        {
+            _audioReorderer.Process(seq, chunk, now, _audioRetransmitScratch, _audioReadyScratch);
+
+            if (audio is not null && _audioRetransmitScratch.Count > 0)
+            {
+                foreach (var missingSeq in _audioRetransmitScratch)
+                {
+                    try
+                    {
+                        audio.SendRetransmitRequest(missingSeq);
+                    }
+                    catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (_audioReadyScratch.Count == 0)
+                return;
+
+            var handler = RxAudioPcmReceived;
+            if (handler is null)
+                return;
+
+            foreach (var ready in _audioReadyScratch)
+            {
+                try
+                {
+                    handler(ready);
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug(ex, "Icom LAN RX audio subscriber failed");
+                }
+            }
+        }
+    }
+
     private void CloseUnlocked()
     {
         _open = false;
+        lock (_audioGate)
+            CloseAudioLocked();
+        _resolvedAddress = null;
+        _audioPort = 0;
         var civ = _civ;
         var control = _control;
         _civ = null;
@@ -859,6 +1030,9 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         }
 
         public void SendDisconnect() => SendControlTwice(IcomLanPackets.TypeDisconnect, 0);
+
+        public void SendRetransmitRequest(ushort seq) =>
+            SendRaw(IcomLanPackets.Control(IcomLanPackets.TypeRetransmit, seq, LocalSid, RemoteSid));
 
         public void Tick(long now)
         {

@@ -8848,4 +8848,19 @@ LOS: {2} UTC
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>自動スパン</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>受信音声</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>出力</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>システム既定</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>音声エラー: {0}</value>
+  </data>
 </root>

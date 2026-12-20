@@ -8848,4 +8848,19 @@
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>自动带宽</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>接收音频</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>音量</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>输出</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>系统默认</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>音频错误：{0}</value>
+  </data>
 </root>

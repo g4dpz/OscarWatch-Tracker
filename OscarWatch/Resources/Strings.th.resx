@@ -8848,4 +8848,19 @@ LOS: {2}
   <data name="RfScope.AutoSpan" xml:space="preserve">
     <value>ปรับช่วงอัตโนมัติ</value>
   </data>
+  <data name="RfScope.Audio" xml:space="preserve">
+    <value>เสียง RX</value>
+  </data>
+  <data name="RfScope.AudioVolume" xml:space="preserve">
+    <value>ระดับเสียง</value>
+  </data>
+  <data name="RfScope.AudioOutput" xml:space="preserve">
+    <value>เอาต์พุต</value>
+  </data>
+  <data name="RfScope.AudioSystemDefault" xml:space="preserve">
+    <value>ค่าเริ่มต้นของระบบ</value>
+  </data>
+  <data name="RfScope.AudioFailed" xml:space="preserve">
+    <value>ข้อผิดพลาดเสียง: {0}</value>
+  </data>
 </root>
