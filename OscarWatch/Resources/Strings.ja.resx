@@ -8788,4 +8788,64 @@ LOS: {2} UTC
   <data name="Ssdv.Status.NoLiveInput" xml:space="preserve">
     <value>ライブ入力が有効になっていません — 音声プロファイルを選択するか UDP パケット入力を有効にしてください。</value>
   </data>
+  <data name="Menu.Tools.RfScope" xml:space="preserve">
+    <value>RFスコープ (Icom LAN)...</value>
+  </data>
+  <data name="Window.RfScope.Title" xml:space="preserve">
+    <value>RFスコープ＆ウォーターフォール</value>
+  </data>
+  <data name="RfScope.ShowSatelliteOverlay" xml:space="preserve">
+    <value>衛星パスバンド重ね表示</value>
+  </data>
+  <data name="RfScope.Clear" xml:space="preserve">
+    <value>クリア</value>
+  </data>
+  <data name="RfScope.Floor" xml:space="preserve">
+    <value>REF</value>
+  </data>
+  <data name="RfScope.Range" xml:space="preserve">
+    <value>ゲイン</value>
+  </data>
+  <data name="RfScope.ResetLevels" xml:space="preserve">
+    <value>リセット</value>
+  </data>
+  <data name="RfScope.Hint" xml:space="preserve">
+    <value>クリックで同調・ホイール 100 Hz (Shift 1 kHz, Ctrl 10 Hz)</value>
+  </data>
+  <data name="RfScope.Status.DisconnectedHeader" xml:space="preserve">
+    <value>RFスコープ — 未接続</value>
+  </data>
+  <data name="RfScope.Status.ConnectHint" xml:space="preserve">
+    <value>設定 → 無線機で Icom LAN 無線機 (IC-9700 など) に接続してください。</value>
+  </data>
+  <data name="RfScope.Status.WaitingHeader" xml:space="preserve">
+    <value>RFスコープ — 無線機を待機中</value>
+  </data>
+  <data name="RfScope.Status.Waiting" xml:space="preserve">
+    <value>無線機からの CI-V スコープデータを待機中...</value>
+  </data>
+  <data name="RfScope.Status.OutOfRange" xml:space="preserve">
+    <value>スコープ範囲外</value>
+  </data>
+  <data name="RfScope.Receiver.Main" xml:space="preserve">
+    <value>Main</value>
+  </data>
+  <data name="RfScope.Receiver.Sub" xml:space="preserve">
+    <value>Sub</value>
+  </data>
+  <data name="RfScope.Mode.Center" xml:space="preserve">
+    <value>Center</value>
+  </data>
+  <data name="RfScope.Mode.Fixed" xml:space="preserve">
+    <value>Fixed</value>
+  </data>
+  <data name="RfScope.Mode.ScrollCenter" xml:space="preserve">
+    <value>Scroll-C</value>
+  </data>
+  <data name="RfScope.Mode.ScrollFixed" xml:space="preserve">
+    <value>Scroll-F</value>
+  </data>
+  <data name="RfScope.AutoSpan" xml:space="preserve">
+    <value>自動スパン</value>
+  </data>
 </root>

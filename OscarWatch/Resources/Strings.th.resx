@@ -8788,4 +8788,64 @@ LOS: {2}
   <data name="Ssdv.Status.NoLiveInput" xml:space="preserve">
     <value>ยังไม่ได้เปิดใช้อินพุตสด — เลือกโปรไฟล์เสียงหรือเปิดใช้อินพุตแพ็กเก็ต UDP</value>
   </data>
+  <data name="Menu.Tools.RfScope" xml:space="preserve">
+    <value>สเปกตรัม RF (Icom LAN)...</value>
+  </data>
+  <data name="Window.RfScope.Title" xml:space="preserve">
+    <value>สเปกตรัม RF และวอเตอร์ฟอลล์</value>
+  </data>
+  <data name="RfScope.ShowSatelliteOverlay" xml:space="preserve">
+    <value>แสดงแถบความถี่ดาวเทียม</value>
+  </data>
+  <data name="RfScope.Clear" xml:space="preserve">
+    <value>ล้าง</value>
+  </data>
+  <data name="RfScope.Floor" xml:space="preserve">
+    <value>อ้างอิง</value>
+  </data>
+  <data name="RfScope.Range" xml:space="preserve">
+    <value>เกน</value>
+  </data>
+  <data name="RfScope.ResetLevels" xml:space="preserve">
+    <value>รีเซ็ต</value>
+  </data>
+  <data name="RfScope.Hint" xml:space="preserve">
+    <value>คลิกเพื่อจูน · เลื่อนลูกกลิ้ง 100 Hz (Shift 1 kHz, Ctrl 10 Hz)</value>
+  </data>
+  <data name="RfScope.Status.DisconnectedHeader" xml:space="preserve">
+    <value>สเปกตรัม RF — ยังไม่เชื่อมต่อ</value>
+  </data>
+  <data name="RfScope.Status.ConnectHint" xml:space="preserve">
+    <value>เชื่อมต่อวิทยุ Icom LAN (เช่น IC-9700) ใน การตั้งค่า → วิทยุ</value>
+  </data>
+  <data name="RfScope.Status.WaitingHeader" xml:space="preserve">
+    <value>สเปกตรัม RF — กำลังรอวิทยุ</value>
+  </data>
+  <data name="RfScope.Status.Waiting" xml:space="preserve">
+    <value>กำลังรอข้อมูลสเปกตรัม CI-V จากวิทยุ...</value>
+  </data>
+  <data name="RfScope.Status.OutOfRange" xml:space="preserve">
+    <value>สเปกตรัมอยู่นอกช่วง</value>
+  </data>
+  <data name="RfScope.Receiver.Main" xml:space="preserve">
+    <value>Main</value>
+  </data>
+  <data name="RfScope.Receiver.Sub" xml:space="preserve">
+    <value>Sub</value>
+  </data>
+  <data name="RfScope.Mode.Center" xml:space="preserve">
+    <value>Center</value>
+  </data>
+  <data name="RfScope.Mode.Fixed" xml:space="preserve">
+    <value>Fixed</value>
+  </data>
+  <data name="RfScope.Mode.ScrollCenter" xml:space="preserve">
+    <value>Scroll-C</value>
+  </data>
+  <data name="RfScope.Mode.ScrollFixed" xml:space="preserve">
+    <value>Scroll-F</value>
+  </data>
+  <data name="RfScope.AutoSpan" xml:space="preserve">
+    <value>ปรับช่วงอัตโนมัติ</value>
+  </data>
 </root>

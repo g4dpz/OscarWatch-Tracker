@@ -80,6 +80,8 @@
                           Command="{Binding OpenSsdvCommand}" />
           <NativeMenuItem Header="{loc:NativeMenuHeader Key=Menu.Tools.Cw}"
                           Command="{Binding OpenCwCommand}" />
+          <NativeMenuItem Header="{loc:NativeMenuHeader Key=Menu.Tools.RfScope}"
+                          Command="{Binding OpenRfScopeCommand}" />
           <NativeMenuItem Header="{loc:NativeMenuHeader Key=Menu.Tools.Terminal}"
                           Command="{Binding OpenTerminalCommand}" />
         </NativeMenu>
@@ -166,6 +168,7 @@
         <MenuItem Header="{loc:Localize Key=Menu.Tools.Sstv}" Command="{Binding OpenSstvCommand}" />
         <MenuItem Header="{loc:Localize Key=Menu.Tools.Ssdv}" Command="{Binding OpenSsdvCommand}" />
         <MenuItem Header="{loc:Localize Key=Menu.Tools.Cw}" Command="{Binding OpenCwCommand}" />
+        <MenuItem Header="{loc:Localize Key=Menu.Tools.RfScope}" Command="{Binding OpenRfScopeCommand}" />
         <MenuItem Header="{loc:Localize Key=Menu.Tools.Terminal}" Command="{Binding OpenTerminalCommand}" />
       </MenuItem>
       <MenuItem Header="{loc:Localize Key=Menu.Window}">

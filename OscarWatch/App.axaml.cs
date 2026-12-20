@@ -169,6 +169,7 @@ public partial class App : Application
         services.AddSingleton<OscarWatch.Cw.ICwProbeReceiver>(sp => sp.GetRequiredService<OscarWatch.Cw.CwReceiverService>());
         services.AddSingleton<OscarWatch.Cw.CwUplinkAlignService>();
         services.AddSingleton<CwViewModel>();
+        services.AddSingleton<RfScopeViewModel>();
         services.AddSingleton<TerminalViewModel>();
         services.AddTransient<TerminalSettingsViewModel>();
 

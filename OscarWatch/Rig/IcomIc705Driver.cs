@@ -35,6 +35,8 @@ public sealed class IcomIc705Driver : IcomCivDriverBase
 
     protected override bool SupportsDigitalVoice => true;
 
+    protected override bool SupportsScopeProtocol => true;
+
     protected override RigVfo MapOperationalVfo(RigVfo vfo) =>
         vfo is RigVfo.Main or RigVfo.Sub ? RigVfo.VfoA : vfo;
 }

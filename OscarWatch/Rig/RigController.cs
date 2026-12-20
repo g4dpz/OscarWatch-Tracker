@@ -73,6 +73,9 @@ public sealed class RigController : IRigController, IDisposable
     private IRigDriver? _driver;
     private IRigDriver? _downlinkDriver;
     private IRigDriver? _uplinkDriver;
+    private IRigDriver? _scopeDriver;
+    private volatile bool _scopeRequested;
+    private volatile bool _spectrumScopeAvailable;
     private string? _connectedKey;
     private string? _downlinkConnectedKey;
     private string? _uplinkConnectedKey;
@@ -479,6 +482,44 @@ public sealed class RigController : IRigController, IDisposable
         _suspendConnectUntilUtc = DateTime.MinValue;
     }
 
+    public bool IsSpectrumScopeAvailable => _spectrumScopeAvailable;
+
+    public event Action<IcomScopeFrame>? ScopeFrameReceived;
+
+    public void SetSpectrumScopeEnabled(bool enabled)
+    {
+        _scopeRequested = enabled;
+        Enqueue(new RigCommand(RigCommandKind.SetSpectrumScopeEnabled) { ScopeEnabled = enabled });
+    }
+
+    public void SetSpectrumScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz)
+    {
+        if (halfSpanHz <= 0)
+            return;
+
+        Enqueue(new RigCommand(RigCommandKind.SetSpectrumScopeCenterSpan)
+        {
+            ScopeReceiver = receiver,
+            ScopeHalfSpanHz = halfSpanHz
+        });
+    }
+
+    public void SetMainFrequencyHz(long hz)
+    {
+        if (hz <= 0)
+            return;
+
+        Enqueue(new RigCommand(RigCommandKind.SetMainFrequencyHz) { TargetFrequencyHz = hz });
+    }
+
+    public void NudgeMainFrequencyHz(int deltaHz)
+    {
+        if (deltaHz == 0)
+            return;
+
+        Enqueue(new RigCommand(RigCommandKind.NudgeMainFrequencyHz) { DeltaFrequencyHz = deltaHz });
+    }
+
     public void Disconnect()
     {
         _disconnectRequested = true;
@@ -729,6 +770,22 @@ public sealed class RigController : IRigController, IDisposable
                 case RigCommandKind.StopCwText:
                 case RigCommandKind.SetCwSpeed:
                     command.Succeeded = ApplyCwTextCommandOnWorker(command);
+                    break;
+
+                case RigCommandKind.SetSpectrumScopeEnabled:
+                    ApplySpectrumScopeEnabledOnWorker(command.ScopeEnabled);
+                    break;
+
+                case RigCommandKind.SetSpectrumScopeCenterSpan:
+                    ApplySpectrumScopeCenterSpanOnWorker(command.ScopeReceiver, command.ScopeHalfSpanHz);
+                    break;
+
+                case RigCommandKind.SetMainFrequencyHz:
+                    ApplyDirectMainFrequencyOnWorker(command.TargetFrequencyHz);
+                    break;
+
+                case RigCommandKind.NudgeMainFrequencyHz:
+                    ApplyDirectMainNudgeOnWorker(command.DeltaFrequencyHz);
                     break;
 
                 case RigCommandKind.Disconnect:
@@ -986,6 +1043,19 @@ public sealed class RigController : IRigController, IDisposable
 
     private void TearDownRig(bool skipSatelliteModeExit = false)
     {
+        if (_scopeDriver is { IsConnected: true } activeScope && _scopeRequested)
+        {
+            try
+            {
+                activeScope.TrySetScopeDataOutput(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to disable spectrum scope output before teardown");
+            }
+        }
+
+        DetachScopeDriver();
         if (!skipSatelliteModeExit)
             ExitSatelliteModeBeforeTearDown();
         _satelliteModeEngaged = false;
@@ -1991,6 +2061,7 @@ public sealed class RigController : IRigController, IDisposable
             {
                 Log.Information("Rig connected: type={RigType}, endpoint={Endpoint}", settings.Type, FormatSingleEndpoint(settings));
                 TrySetIcomClockOnce(_driver, key);
+                AttachScopeDriver(_driver);
                 _connectFailureLog.Reset();
                 _lastConnectError = null;
                 _lastConnectErrorKind = SerialPortConnectErrorKind.None;
@@ -2138,6 +2209,7 @@ public sealed class RigController : IRigController, IDisposable
 
             TrySetIcomClockOnce(_downlinkDriver, downKey);
             TrySetIcomClockOnce(_uplinkDriver, upKey);
+            AttachScopeDriver(_downlinkDriver);
 
             _connectFailureLog.Reset();
             _lastConnectError = null;
@@ -4153,6 +4225,133 @@ public sealed class RigController : IRigController, IDisposable
             : (RigStatusKind.NotConnected, port, _lastConnectError);
     }
 
+    private void AttachScopeDriver(IRigDriver? driver)
+    {
+        DetachScopeDriver();
+        if (driver is null || !driver.SupportsSpectrumScope)
+        {
+            _spectrumScopeAvailable = false;
+            return;
+        }
+
+        _scopeDriver = driver;
+        driver.ScopeFrameReceived += OnDriverScopeFrame;
+        _spectrumScopeAvailable = true;
+
+        if (_scopeRequested && driver.IsConnected)
+        {
+            try
+            {
+                driver.TrySetScopeDataOutput(true);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to enable spectrum scope output after connect");
+            }
+        }
+    }
+
+    private void DetachScopeDriver()
+    {
+        if (_scopeDriver is { } prev)
+        {
+            prev.ScopeFrameReceived -= OnDriverScopeFrame;
+            _scopeDriver = null;
+        }
+
+        _spectrumScopeAvailable = false;
+    }
+
+    private void OnDriverScopeFrame(IcomScopeFrame frame)
+    {
+        try
+        {
+            ScopeFrameReceived?.Invoke(frame);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Spectrum scope frame subscriber threw");
+        }
+    }
+
+    private void ApplySpectrumScopeEnabledOnWorker(bool enabled)
+    {
+        _scopeRequested = enabled;
+        var driver = _scopeDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsSpectrumScope)
+            return;
+
+        try
+        {
+            driver.TrySetScopeDataOutput(enabled);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to set spectrum scope output to {Enabled}", enabled);
+        }
+    }
+
+    private void ApplySpectrumScopeCenterSpanOnWorker(IcomScopeReceiver receiver, long halfSpanHz)
+    {
+        var driver = _scopeDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsSpectrumScope)
+            return;
+
+        try
+        {
+            driver.TrySetScopeCenterSpanHz(receiver, halfSpanHz);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to set spectrum scope span to ±{HalfSpanHz} Hz", halfSpanHz);
+        }
+    }
+
+    private void ApplyDirectMainFrequencyOnWorker(long targetHz)
+    {
+        if (targetHz <= 0)
+            return;
+
+        var driver = _driver ?? _downlinkDriver;
+        if (driver is null || !driver.IsConnected)
+            return;
+
+        var vfo = _driver is not null && _useMainSub ? RigVfo.Main : RigVfo.VfoA;
+        driver.SelectVfo(vfo, force: false);
+        if (driver.SetFrequencyHz(targetHz))
+        {
+            _lastRigRxHz = targetHz;
+            _displayRxHz = targetHz;
+            _lastRxWriteUtc = DateTime.UtcNow;
+            _lastWriteUtc = _lastRxWriteUtc;
+        }
+    }
+
+    private void ApplyDirectMainNudgeOnWorker(int deltaHz)
+    {
+        var driver = _driver ?? _downlinkDriver;
+        if (driver is null || !driver.IsConnected)
+            return;
+
+        var vfo = _driver is not null && _useMainSub ? RigVfo.Main : RigVfo.VfoA;
+        var currentHz = driver.ReadFrequencyHz(vfo) ?? (_displayRxHz > 0 ? _displayRxHz : _lastRigRxHz);
+        if (currentHz <= 0)
+            return;
+
+        var targetHz = currentHz + deltaHz;
+        if (targetHz <= 0)
+            return;
+
+        driver.SelectVfo(vfo, force: false);
+        if (driver.SetFrequencyHz(targetHz))
+        {
+            _lastRigRxHz = targetHz;
+            _displayRxHz = targetHz;
+            _lastRxWriteUtc = DateTime.UtcNow;
+            _lastWriteUtc = _lastRxWriteUtc;
+        }
+    }
+
     private enum RigCommandKind
     {
         PublishContext,
@@ -4173,6 +4372,10 @@ public sealed class RigController : IRigController, IDisposable
         SendCwText,
         StopCwText,
         SetCwSpeed,
+        SetSpectrumScopeEnabled,
+        SetSpectrumScopeCenterSpan,
+        SetMainFrequencyHz,
+        NudgeMainFrequencyHz,
         Disconnect,
         Drain,
         Shutdown
@@ -4222,6 +4425,11 @@ public sealed class RigController : IRigController, IDisposable
         public TimeSpan Hold { get; set; }
         public CwMessage? CwPiece { get; set; }
         public int CwWpm { get; set; }
+        public bool ScopeEnabled { get; init; }
+        public IcomScopeReceiver ScopeReceiver { get; init; }
+        public long ScopeHalfSpanHz { get; init; }
+        public long TargetFrequencyHz { get; init; }
+        public int DeltaFrequencyHz { get; init; }
         public bool Succeeded { get; set; }
         public bool Abandoned { get; set; }
         public ManualResetEventSlim? Completed { get; set; }

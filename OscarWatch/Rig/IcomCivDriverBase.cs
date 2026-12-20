@@ -21,6 +21,9 @@ public abstract class IcomCivDriverBase : IRigDriver
     private long _lastSubHz;
     private long _lastVfoAFreq;
     private long _lastVfoBFreq;
+    private readonly IcomScopeFrameAssembler _scopeAssembler = new();
+    private readonly object _scopeLock = new();
+    private volatile bool _scopeOutputEnabled;
 
     protected IcomCivDriverBase(RigType rigType, string port, int baudRate, string civAddressHex, int catDelayMs = 50)
         : this(rigType, port, baudRate, civAddressHex, catDelayMs, injectedTransport: null)
@@ -36,6 +39,7 @@ public abstract class IcomCivDriverBase : IRigDriver
         _catDelayMs = 50;
         _injectedTransport = injectedTransport;
         _transport = injectedTransport;
+        AttachTransportEvents(_transport);
     }
 
     /// <summary>
@@ -168,6 +172,7 @@ public abstract class IcomCivDriverBase : IRigDriver
 
         if (_transportFactory is not null)
         {
+            DetachTransportEvents(_transport);
             _transport?.Dispose();
             _transport = null;
             var owned = _transportFactory();
@@ -182,9 +187,11 @@ public abstract class IcomCivDriverBase : IRigDriver
             }
 
             _transport = owned;
+            AttachTransportEvents(_transport);
             return;
         }
 
+        DetachTransportEvents(_transport);
         _transport?.Dispose();
         _transport = new IcomSerialTransport(Port, BaudRate, CivAddress, _catDelayMs);
         try
@@ -567,8 +574,97 @@ public abstract class IcomCivDriverBase : IRigDriver
     private static bool IsCivNak(ReadOnlySpan<byte> response) =>
         response.Length > 0 && response.Contains((byte)0xFA);
 
+    /// <summary>True on modern Icom SDR models that implement the CI-V <c>0x27</c> spectrum scope command set.</summary>
+    protected virtual bool SupportsScopeProtocol => false;
+
+    public bool SupportsSpectrumScope => SupportsScopeProtocol && _transport?.SupportsUnsolicitedFrames == true;
+
+    public event Action<IcomScopeFrame>? ScopeFrameReceived;
+
+    public bool TrySetScopeDataOutput(bool enabled)
+    {
+        if (!SupportsSpectrumScope || _transport is null || !IsConnected)
+            return false;
+
+        lock (_scopeLock)
+            _scopeAssembler.Reset();
+
+        if (enabled)
+        {
+            // Ensure the scope display is active before turning on data output; keep 27 10 untouched on disable.
+            SendWithAckRetry(IcomScopeCodec.EncodeScopeDisplayCommand(on: true), "enable scope display");
+            var ok = SendWithAckRetry(IcomScopeCodec.EncodeScopeDataOutputCommand(on: true), "enable scope data output");
+            _scopeOutputEnabled = ok;
+            return ok;
+        }
+
+        _scopeOutputEnabled = false;
+        var disableResponse = _transport.WriteCommand(IcomScopeCodec.EncodeScopeDataOutputCommand(on: false), 20);
+        return IsCivAck(disableResponse);
+    }
+
+    public bool TrySetScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz)
+    {
+        if (!SupportsSpectrumScope || _transport is null || !IsConnected || halfSpanHz <= 0)
+            return false;
+
+        var modeOk = SendWithAckRetry(
+            IcomScopeCodec.EncodeScopeModeCommand(receiver, IcomScopeMode.Center),
+            "set scope center mode");
+        var spanOk = SendWithAckRetry(
+            IcomScopeCodec.EncodeScopeSpanCommand(receiver, halfSpanHz),
+            "set scope span");
+        Log.Information(
+            "CI-V scope auto-span on {Port} ({Receiver}): centerModeOk={ModeOk}, halfSpanHz={HalfSpanHz}, spanOk={SpanOk}",
+            Port,
+            receiver,
+            modeOk,
+            halfSpanHz,
+            spanOk);
+        return modeOk && spanOk;
+    }
+
+    private void AttachTransportEvents(IIcomCivTransport? transport)
+    {
+        if (transport is not null && transport.SupportsUnsolicitedFrames)
+            transport.UnsolicitedFrameReceived += OnUnsolicitedCivFrame;
+    }
+
+    private void DetachTransportEvents(IIcomCivTransport? transport)
+    {
+        if (transport is not null && transport.SupportsUnsolicitedFrames)
+            transport.UnsolicitedFrameReceived -= OnUnsolicitedCivFrame;
+    }
+
+    private void OnUnsolicitedCivFrame(byte[] frame)
+    {
+        IcomScopeFrame? completed;
+        lock (_scopeLock)
+        {
+            if (!_scopeAssembler.TryPushFrame(frame, out completed))
+                return;
+        }
+
+        if (completed is not null)
+            ScopeFrameReceived?.Invoke(completed);
+    }
+
     public void Dispose()
     {
+        if (_scopeOutputEnabled && _transport is { IsOpen: true } activeTransport)
+        {
+            _scopeOutputEnabled = false;
+            try
+            {
+                activeTransport.WriteCommand(IcomScopeCodec.EncodeScopeDataOutputCommand(on: false), 20);
+            }
+            catch
+            {
+                // Best effort during shutdown.
+            }
+        }
+
+        DetachTransportEvents(_transport);
         if (_injectedTransport is null)
         {
             _transport?.Dispose();

@@ -8788,4 +8788,64 @@ Ultima versione: {1} ({2})</value>
   <data name="Ssdv.Status.NoLiveInput" xml:space="preserve">
     <value>Nessun ingresso live abilitato — seleziona un profilo audio o abilita l'ingresso pacchetti UDP.</value>
   </data>
+  <data name="Menu.Tools.RfScope" xml:space="preserve">
+    <value>Spettro RF (Icom LAN)...</value>
+  </data>
+  <data name="Window.RfScope.Title" xml:space="preserve">
+    <value>Spettro RF e Waterfall</value>
+  </data>
+  <data name="RfScope.ShowSatelliteOverlay" xml:space="preserve">
+    <value>Overlay passband satellite</value>
+  </data>
+  <data name="RfScope.Clear" xml:space="preserve">
+    <value>Pulisci</value>
+  </data>
+  <data name="RfScope.Floor" xml:space="preserve">
+    <value>Ref</value>
+  </data>
+  <data name="RfScope.Range" xml:space="preserve">
+    <value>Guadagno</value>
+  </data>
+  <data name="RfScope.ResetLevels" xml:space="preserve">
+    <value>Ripristina</value>
+  </data>
+  <data name="RfScope.Hint" xml:space="preserve">
+    <value>Clic per sintonizzare · Rotella 100 Hz (Maiusc 1 kHz, Ctrl 10 Hz)</value>
+  </data>
+  <data name="RfScope.Status.DisconnectedHeader" xml:space="preserve">
+    <value>Spettro RF — non connesso</value>
+  </data>
+  <data name="RfScope.Status.ConnectHint" xml:space="preserve">
+    <value>Collega una radio Icom LAN (es. IC-9700) in Impostazioni → Radio.</value>
+  </data>
+  <data name="RfScope.Status.WaitingHeader" xml:space="preserve">
+    <value>Spettro RF — in attesa della radio</value>
+  </data>
+  <data name="RfScope.Status.Waiting" xml:space="preserve">
+    <value>In attesa di frame spettro CI-V dalla radio...</value>
+  </data>
+  <data name="RfScope.Status.OutOfRange" xml:space="preserve">
+    <value>Spettro fuori intervallo</value>
+  </data>
+  <data name="RfScope.Receiver.Main" xml:space="preserve">
+    <value>Main</value>
+  </data>
+  <data name="RfScope.Receiver.Sub" xml:space="preserve">
+    <value>Sub</value>
+  </data>
+  <data name="RfScope.Mode.Center" xml:space="preserve">
+    <value>Centro</value>
+  </data>
+  <data name="RfScope.Mode.Fixed" xml:space="preserve">
+    <value>Fisso</value>
+  </data>
+  <data name="RfScope.Mode.ScrollCenter" xml:space="preserve">
+    <value>Scroll-C</value>
+  </data>
+  <data name="RfScope.Mode.ScrollFixed" xml:space="preserve">
+    <value>Scroll-F</value>
+  </data>
+  <data name="RfScope.AutoSpan" xml:space="preserve">
+    <value>Span automatico</value>
+  </data>
 </root>

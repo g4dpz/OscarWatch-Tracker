@@ -1,5 +1,6 @@
 using OscarWatch.Core.Cw;
 using OscarWatch.Core.Models;
+using OscarWatch.Core.Radio;
 
 namespace OscarWatch.Core.Services;
 
@@ -123,6 +124,36 @@ public interface IRigController
     /// Used when leaving standby, before CAT writes resume.
     /// </summary>
     void RequireIdentityRecheck();
+
+    /// <summary>True when the currently connected rig can stream CI-V spectrum scope frames.</summary>
+    bool IsSpectrumScopeAvailable => false;
+
+    /// <summary>Raised on the transport receive thread whenever a decoded spectrum scope frame arrives.</summary>
+    event Action<IcomScopeFrame>? ScopeFrameReceived
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Enable or disable streaming spectrum scope output on the connected rig.</summary>
+    void SetSpectrumScopeEnabled(bool enabled)
+    {
+    }
+
+    /// <summary>Switch the connected rig's spectrum scope to Center mode with the requested half-span in Hz.</summary>
+    void SetSpectrumScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz)
+    {
+    }
+
+    /// <summary>Directly set the Main/receive VFO frequency in Hz (used by RF scope click-to-tune when not tracking a linear passband).</summary>
+    void SetMainFrequencyHz(long hz)
+    {
+    }
+
+    /// <summary>Nudge the Main/receive VFO frequency by <paramref name="deltaHz"/> (used by RF scope scroll-to-tune when not tracking a linear passband).</summary>
+    void NudgeMainFrequencyHz(int deltaHz)
+    {
+    }
 
     void Disconnect();
 

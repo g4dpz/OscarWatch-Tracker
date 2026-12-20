@@ -3643,6 +3643,27 @@ public partial class MainViewModel : ViewModelBase
         window.Show(App.MainWindow);
     }
 
+    private static RfScopeWindow? _openRfScopeWindow;
+
+    [RelayCommand]
+    private void OpenRfScope()
+    {
+        if (_openRfScopeWindow is { IsVisible: true })
+        {
+            _openRfScopeWindow.Activate();
+            return;
+        }
+
+        var vm = App.Services.GetRequiredService<RfScopeViewModel>();
+        var window = new RfScopeWindow { DataContext = vm };
+        window.Closed += (_, _) => _openRfScopeWindow = null;
+        _openRfScopeWindow = window;
+        if (App.MainWindow is null)
+            return;
+
+        window.Show(App.MainWindow);
+    }
+
     private static TerminalWindow? _openTerminalWindow;
 
     [RelayCommand]

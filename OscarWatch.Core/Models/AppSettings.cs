@@ -142,6 +142,7 @@ public sealed class AppSettings
     public OscarWatch.Core.Ssdv.SsdvSettings Ssdv { get; set; } = new();
     public OscarWatch.Core.CwDecode.CwDecodeSettings CwDecoder { get; set; } = new();
     public OscarWatch.Core.Terminal.TerminalSettings Terminal { get; set; } = new();
+    public RfScopeSettings RfScope { get; set; } = new();
     public QsoLogbookSettings QsoLogbook { get; set; } = new();
     /// <summary>Transponder conflicts the user confirmed keeping locally instead of the published version.</summary>
     public List<TransponderConflictAcknowledgment> TransponderConflictAcknowledgments { get; set; } = [];
