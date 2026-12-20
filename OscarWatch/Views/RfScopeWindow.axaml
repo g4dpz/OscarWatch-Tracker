@@ -1,0 +1,95 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:OscarWatch.ViewModels"
+        xmlns:controls="using:OscarWatch.Controls"
+        xmlns:loc="using:OscarWatch.Localization"
+        x:Class="OscarWatch.Views.RfScopeWindow"
+        x:DataType="vm:RfScopeViewModel"
+        Title="{Binding WindowTitle}"
+        Width="860"
+        Height="480"
+        MinWidth="520"
+        MinHeight="320"
+        WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="10" RowSpacing="8">
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+      <Border Grid.Column="0"
+              IsVisible="{Binding HasSatelliteBadge}"
+              Background="#282ECC8A"
+              BorderBrush="#992ECC8A"
+              BorderThickness="1"
+              CornerRadius="4"
+              Padding="8,2"
+              VerticalAlignment="Center">
+        <TextBlock Text="{Binding SatelliteBadgeText}"
+                   FontWeight="SemiBold"
+                   FontSize="12"
+                   VerticalAlignment="Center" />
+      </Border>
+      <TextBlock Grid.Column="1"
+                 Text="{Binding HeaderSummaryText}"
+                 FontWeight="SemiBold"
+                 FontSize="13"
+                 TextTrimming="CharacterEllipsis"
+                 VerticalAlignment="Center" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <CheckBox Content="{loc:Localize Key=RfScope.AutoSpan}"
+                  IsChecked="{Binding AutoSpan, Mode=TwoWay}"
+                  VerticalAlignment="Center" />
+        <CheckBox Content="{loc:Localize Key=RfScope.ShowSatelliteOverlay}"
+                  IsChecked="{Binding ShowSatelliteOverlay, Mode=TwoWay}"
+                  VerticalAlignment="Center" />
+        <Button Content="{loc:Localize Key=RfScope.Clear}"
+                Click="OnClearClick"
+                Padding="8,3" />
+      </StackPanel>
+    </Grid>
+
+    <Border Grid.Row="1"
+            BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+            BorderThickness="1"
+            CornerRadius="3"
+            ClipToBounds="True">
+      <controls:RfScopeControl x:Name="ScopeControl"
+                               CurrentFrame="{Binding CurrentFrame}"
+                               PassbandOverlay="{Binding PassbandOverlay}"
+                               TunedRfHz="{Binding TunedRfHz}"
+                               FloorLevel="{Binding FloorLevel}"
+                               RangeLevel="{Binding RangeLevel}"
+                               ShowSatelliteOverlay="{Binding ShowSatelliteOverlay}"
+                               StatusOverlayText="{Binding StatusOverlayText}" />
+    </Border>
+
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,130,Auto,130,Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+      <TextBlock Grid.Column="0"
+                 Text="{loc:Localize Key=RfScope.Floor}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <Slider Grid.Column="1"
+              Minimum="0"
+              Maximum="120"
+              Value="{Binding RefSliderValue, Mode=TwoWay}"
+              VerticalAlignment="Center" />
+      <TextBlock Grid.Column="2"
+                 Text="{loc:Localize Key=RfScope.Range}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <Slider Grid.Column="3"
+              Minimum="30"
+              Maximum="160"
+              Value="{Binding GainSliderValue, Mode=TwoWay}"
+              VerticalAlignment="Center" />
+      <Button Grid.Column="4"
+              Content="{loc:Localize Key=RfScope.ResetLevels}"
+              Command="{Binding ResetDisplayLevelsCommand}"
+              Padding="8,3" />
+      <TextBlock Grid.Column="5"
+                 Text="{loc:Localize Key=RfScope.Hint}"
+                 FontSize="11"
+                 HorizontalAlignment="Right"
+                 TextTrimming="CharacterEllipsis"
+                 Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                 VerticalAlignment="Center" />
+    </Grid>
+  </Grid>
+</Window>

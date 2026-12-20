@@ -1,5 +1,6 @@
 using OscarWatch.Core.Cw;
 using OscarWatch.Core.Models;
+using OscarWatch.Core.Radio;
 
 namespace OscarWatch.Rig;
 
@@ -104,4 +105,20 @@ public interface IRigDriver : IDisposable
 
     /// <summary>Set the radio's internal keyer speed.</summary>
     bool TrySetCwSpeed(int wpm) => false;
+
+    /// <summary>True when the radio and active transport can stream CI-V spectrum scope sweeps.</summary>
+    bool SupportsSpectrumScope => false;
+
+    /// <summary>Raised on the transport receive thread whenever a decoded spectrum scope frame arrives.</summary>
+    event Action<IcomScopeFrame>? ScopeFrameReceived
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Enable or disable streaming spectrum scope data output on the radio.</summary>
+    bool TrySetScopeDataOutput(bool enabled) => false;
+
+    /// <summary>Switch the spectrum scope to Center mode and set its half-span in Hz (CI-V <c>27 14</c> + <c>27 15</c>).</summary>
+    bool TrySetScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz) => false;
 }

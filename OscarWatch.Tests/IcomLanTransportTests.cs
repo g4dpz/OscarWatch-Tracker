@@ -230,6 +230,105 @@ public sealed class IcomLanTransportTests
             IcomLanTransport.BuildFrame(0xA2, [0x03]));
     }
 
+    [Fact]
+    public async Task Interleaved_scope_frames_stream_concurrently_without_disrupting_cat_reads()
+    {
+        using var radio = new FakeIcomLanRadio { FrequencyHz = 145_925_000 };
+        using var driver = new IcomIc9700Driver(
+            () => CreateTransport(radio), "127.0.0.1", "A2", catDelayMs: 0);
+
+        driver.Open();
+        Assert.True(driver.SupportsSpectrumScope);
+
+        var received = new ConcurrentBag<IcomScopeFrame>();
+        driver.ScopeFrameReceived += f => received.Add(f);
+
+        Assert.True(driver.TrySetScopeDataOutput(true));
+        Assert.Contains(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x10, 0x01, 0xFD }));
+        Assert.Contains(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x11, 0x01, 0xFD }));
+
+        var levels = Enumerable.Range(0, 475).Select(i => (byte)(i % 161)).ToArray();
+        var scopePacket = IcomScopeCodecTests.BuildSinglePacketFrame(
+            dest: 0x00,
+            src: Ic9700Civ,
+            receiver: IcomScopeReceiver.Main,
+            mode: IcomScopeMode.Center,
+            freq1Hz: 145_925_000,
+            freq2Hz: 25_000,
+            outOfRange: false,
+            levels: levels);
+
+        // Stream 15 unsolicited scope frames while simultaneously issuing CAT frequency reads.
+        var sender = Task.Run(() =>
+        {
+            for (var i = 0; i < 15; i++)
+            {
+                radio.SendUnsolicitedCivFrame(scopePacket);
+                Thread.Sleep(10);
+            }
+        });
+
+        for (var i = 0; i < 5; i++)
+        {
+            var hz = driver.ReadFrequencyHz(RigVfo.Main);
+            Assert.Equal(145_925_000, hz);
+        }
+
+        await sender.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(SpinWait.SpinUntil(() => received.Count >= 10, TimeSpan.FromSeconds(2)),
+            $"Expected >= 10 scope frames, received {received.Count}");
+        Assert.All(received, f =>
+        {
+            Assert.Equal(145_900_000, f.StartHz);
+            Assert.Equal(145_950_000, f.EndHz);
+            Assert.Equal(475, f.Levels.Length);
+        });
+
+        Assert.True(driver.TrySetScopeCenterSpanHz(IcomScopeReceiver.Main, 50_000));
+        Assert.Contains(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x14, 0x00, 0x00, 0xFD }));
+        Assert.Contains(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x15, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0xFD }));
+
+        Assert.True(driver.TrySetScopeDataOutput(false));
+        Assert.Contains(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x11, 0x00, 0xFD }));
+        Assert.DoesNotContain(radio.CivFrames, f => f.SequenceEqual(new byte[] { 0xFE, 0xFE, 0xA2, 0xE0, 0x27, 0x10, 0x00, 0xFD }));
+    }
+
+    [Fact]
+    public void ExtractCompleteFrames_demuxes_fragmented_scope_and_cat_frames_cleanly()
+    {
+        var scopeFrame = IcomScopeCodecTests.BuildSinglePacketFrame(
+            dest: 0xE0,
+            src: Ic9700Civ,
+            receiver: IcomScopeReceiver.Main,
+            mode: IcomScopeMode.Fixed,
+            freq1Hz: 145_800_000,
+            freq2Hz: 146_000_000,
+            outOfRange: false,
+            levels: [10, 20, 30]);
+        byte[] ackFrame = [0xFE, 0xFE, 0xE0, Ic9700Civ, 0xFB, 0xFD];
+
+        var combined = scopeFrame.Concat(ackFrame).ToArray();
+        var buffer = new List<byte>();
+        var replies = new Queue<byte[]>();
+        List<byte[]>? unsolicited = null;
+
+        // Feed split across a frame boundary (first 10 bytes of scopeFrame).
+        buffer.AddRange(combined[..10]);
+        Assert.False(IcomLanTransport.ExtractCompleteFrames(buffer, Ic9700Civ, replies, 16, ref unsolicited));
+        Assert.Null(unsolicited);
+        Assert.Empty(replies);
+
+        // Feed remaining bytes (rest of scopeFrame + ackFrame).
+        buffer.AddRange(combined[10..]);
+        Assert.True(IcomLanTransport.ExtractCompleteFrames(buffer, Ic9700Civ, replies, 16, ref unsolicited));
+        Assert.NotNull(unsolicited);
+        Assert.Single(unsolicited!);
+        Assert.Equal(scopeFrame, unsolicited![0]);
+        Assert.Single(replies);
+        Assert.Equal(ackFrame, replies.Dequeue());
+        Assert.Empty(buffer);
+    }
+
     private static IcomLanTransport CreateTransport(FakeIcomLanRadio radio) =>
         new("127.0.0.1", radio.ControlPort, radio.User, radio.Password, Ic9700Civ, 0, FastTimings);
 
@@ -272,6 +371,13 @@ public sealed class IcomLanTransportTests
 
         public void SendControlDisconnect() =>
             _control.Send(IcomLanPackets.Control(IcomLanPackets.TypeDisconnect, 0, RadioSid, _control.ClientSid));
+
+        public void SendUnsolicitedCivFrame(byte[] civFrame)
+        {
+            var packet = IcomLanPackets.CivData(RadioSid, _civ.ClientSid, 0, civFrame);
+            BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), _civ.NextSeq());
+            _civ.Send(packet);
+        }
 
         public void Dispose()
         {

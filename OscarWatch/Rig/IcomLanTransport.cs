@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using OscarWatch.Core.Radio;
 using Serilog;
 
 namespace OscarWatch.Rig;
@@ -48,7 +49,9 @@ internal sealed class IcomLanTransport : IIcomCivTransport
 
     private static readonly ILogger Log = Serilog.Log.ForContext<IcomLanTransport>();
     private const int TickMs = 100;
-    private const int MaxCivBufferBytes = 4096;
+    private const int MaxCivBufferBytes = 8192;
+    private const int MaxReplyQueueDepth = 32;
+    private const int RecentCivSeqWindow = 256;
 
     private readonly string _host;
     private readonly int _controlPort;
@@ -60,7 +63,8 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _rxLock = new();
     private readonly object _authLock = new();
-    private readonly List<byte> _civRx = [];
+    private readonly List<byte> _streamRx = [];
+    private readonly Queue<byte[]> _replyFrames = new();
     private readonly HashSet<ushort> _recentCivSeqs = [];
     private readonly Queue<ushort> _recentCivSeqOrder = new();
     private readonly byte[] _authId = new byte[6];
@@ -94,6 +98,10 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     }
 
     public bool IsOpen => _open && !_linkLost && !_disposed;
+
+    public bool SupportsUnsolicitedFrames => true;
+
+    public event Action<byte[]>? UnsolicitedFrameReceived;
 
     /// <summary>Model name the radio reported during login (for example IC-9700).</summary>
     public string RadioName { get; private set; } = "";
@@ -140,7 +148,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
                 return [];
 
             lock (_rxLock)
-                _civRx.Clear();
+                _replyFrames.Clear();
 
             var started = Environment.TickCount64;
             civ.SendTracked(IcomLanPackets.CivData(civ.LocalSid, civ.RemoteSid, _civSeq++, frame));
@@ -405,21 +413,48 @@ internal sealed class IcomLanTransport : IIcomCivTransport
             return;
 
         var seq = IcomLanPackets.Seq(packet);
+        List<byte[]>? unsolicited = null;
         lock (_rxLock)
         {
             if (!_recentCivSeqs.Add(seq))
                 return;
 
             _recentCivSeqOrder.Enqueue(seq);
-            if (_recentCivSeqOrder.Count > 64)
+            if (_recentCivSeqOrder.Count > RecentCivSeqWindow)
                 _recentCivSeqs.Remove(_recentCivSeqOrder.Dequeue());
 
             foreach (var b in frame)
-                _civRx.Add(b);
-            if (_civRx.Count > MaxCivBufferBytes)
-                _civRx.RemoveRange(0, _civRx.Count - MaxCivBufferBytes);
+                _streamRx.Add(b);
+            if (_streamRx.Count > MaxCivBufferBytes)
+                _streamRx.RemoveRange(0, _streamRx.Count - MaxCivBufferBytes);
 
-            Monitor.PulseAll(_rxLock);
+            var addedReply = ExtractCompleteFrames(
+                _streamRx,
+                _civAddress,
+                _replyFrames,
+                MaxReplyQueueDepth,
+                ref unsolicited);
+            if (addedReply)
+                Monitor.PulseAll(_rxLock);
+        }
+
+        if (unsolicited is null)
+            return;
+
+        var handler = UnsolicitedFrameReceived;
+        if (handler is null)
+            return;
+
+        foreach (var scopeFrame in unsolicited)
+        {
+            try
+            {
+                handler(scopeFrame);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Icom LAN unsolicited CI-V frame handler failed");
+            }
         }
     }
 
@@ -429,7 +464,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         {
             while (true)
             {
-                if (TryTakeReplyFrame(_civRx, _civAddress, out var reply))
+                if (_replyFrames.TryDequeue(out var reply))
                     return reply;
 
                 var remaining = deadline - Environment.TickCount64;
@@ -442,8 +477,82 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     }
 
     /// <summary>
-    /// Take the first complete frame the radio addressed to the controller. Transceive broadcasts and
-    /// frames for other addresses are dropped; an incomplete trailing frame is kept.
+    /// Continuously frames all complete <c>FE FE ... FD</c> messages in <paramref name="buffer"/>,
+    /// routing <c>27 00</c> scope frames to <paramref name="unsolicited"/> and controller-addressed
+    /// CAT replies to <paramref name="replyQueue"/>. Incomplete trailing bytes are retained.
+    /// </summary>
+    internal static bool ExtractCompleteFrames(
+        List<byte> buffer,
+        int civAddress,
+        Queue<byte[]> replyQueue,
+        int maxReplies,
+        ref List<byte[]>? unsolicited)
+    {
+        var addedReply = false;
+        var consumed = 0;
+        var i = 0;
+        while (true)
+        {
+            var start = -1;
+            for (var j = i; j + 1 < buffer.Count; j++)
+            {
+                if (buffer[j] == 0xFE && buffer[j + 1] == 0xFE)
+                {
+                    start = j;
+                    break;
+                }
+            }
+
+            if (start < 0)
+            {
+                // Keep a single trailing 0xFE in case the next packet starts with the second 0xFE.
+                consumed = buffer.Count > 0 && buffer[^1] == 0xFE
+                    ? Math.Max(consumed, buffer.Count - 1)
+                    : buffer.Count;
+                break;
+            }
+
+            while (start + 2 < buffer.Count && buffer[start + 2] == 0xFE)
+                start++;
+
+            var end = buffer.IndexOf(0xFD, start + 2);
+            if (end < 0)
+            {
+                consumed = start;
+                break;
+            }
+
+            i = end + 1;
+            consumed = i;
+            var length = end - start + 1;
+            if (length < 6)
+                continue;
+
+            var candidate = buffer.GetRange(start, length).ToArray();
+            if (IcomScopeCodec.IsScopeWaveformFrame(candidate, civAddress))
+            {
+                unsolicited ??= [];
+                unsolicited.Add(candidate);
+                continue;
+            }
+
+            if (candidate[2] == IcomLanPackets.ControllerAddress && candidate[3] == civAddress)
+            {
+                while (replyQueue.Count >= maxReplies)
+                    replyQueue.Dequeue();
+                replyQueue.Enqueue(candidate);
+                addedReply = true;
+            }
+        }
+
+        if (consumed > 0)
+            buffer.RemoveRange(0, Math.Min(consumed, buffer.Count));
+        return addedReply;
+    }
+
+    /// <summary>
+    /// Take the first complete non-scope frame the radio addressed to the controller. Transceive broadcasts,
+    /// scope frames, and frames for other addresses are dropped; an incomplete trailing frame is kept.
     /// </summary>
     internal static bool TryTakeReplyFrame(List<byte> buffer, int civAddress, out byte[] frame)
     {
@@ -484,7 +593,10 @@ internal sealed class IcomLanTransport : IIcomCivTransport
                 && buffer[start + 2] == IcomLanPackets.ControllerAddress
                 && buffer[start + 3] == civAddress)
             {
-                frame = buffer.GetRange(start, end - start + 1).ToArray();
+                var candidate = buffer.GetRange(start, end - start + 1).ToArray();
+                if (IcomScopeCodec.IsScopeWaveformFrame(candidate, civAddress))
+                    continue;
+                frame = candidate;
                 buffer.RemoveRange(0, consumed);
                 return true;
             }
@@ -558,7 +670,8 @@ internal sealed class IcomLanTransport : IIcomCivTransport
         Array.Clear(_authId);
         lock (_rxLock)
         {
-            _civRx.Clear();
+            _streamRx.Clear();
+            _replyFrames.Clear();
             _recentCivSeqs.Clear();
             _recentCivSeqOrder.Clear();
             Monitor.PulseAll(_rxLock);
