@@ -3,15 +3,16 @@
         xmlns:vm="using:OscarWatch.ViewModels"
         xmlns:controls="using:OscarWatch.Controls"
         xmlns:loc="using:OscarWatch.Localization"
+        xmlns:conv="using:Avalonia.Data.Converters"
         x:Class="OscarWatch.Views.RfScopeWindow"
         x:DataType="vm:RfScopeViewModel"
         Title="{Binding WindowTitle}"
         Width="860"
-        Height="480"
-        MinWidth="520"
-        MinHeight="320"
+        Height="510"
+        MinWidth="540"
+        MinHeight="350"
         WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="Auto,*,Auto" Margin="10" RowSpacing="8">
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="10" RowSpacing="8">
     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
       <Border Grid.Column="0"
               IsVisible="{Binding HasSatelliteBadge}"
@@ -89,6 +90,49 @@
                  HorizontalAlignment="Right"
                  TextTrimming="CharacterEllipsis"
                  Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                 VerticalAlignment="Center" />
+    </Grid>
+
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,84,Auto,120,Auto,Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+      <ToggleButton Grid.Column="0"
+                    Content="{loc:Localize Key=RfScope.Audio}"
+                    IsChecked="{Binding IsRxAudioEnabled, Mode=TwoWay}"
+                    IsEnabled="{Binding IsRxAudioAvailable}"
+                    Padding="10,4"
+                    VerticalAlignment="Center" />
+      <ProgressBar Grid.Column="1"
+                   Minimum="0"
+                   Maximum="100"
+                   Value="{Binding RxAudioLevelPercent}"
+                   Height="8"
+                   MinWidth="72"
+                   Foreground="#FF2ECC8A"
+                   VerticalAlignment="Center" />
+      <TextBlock Grid.Column="2"
+                 Text="{loc:Localize Key=RfScope.AudioVolume}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <Slider Grid.Column="3"
+              Minimum="0"
+              Maximum="150"
+              Value="{Binding RxAudioVolumePercent, Mode=TwoWay}"
+              VerticalAlignment="Center" />
+      <TextBlock Grid.Column="4"
+                 Text="{loc:Localize Key=RfScope.AudioOutput}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <ComboBox Grid.Column="5"
+                ItemsSource="{Binding OutputDevices}"
+                SelectedItem="{Binding SelectedOutputDevice, Mode=TwoWay}"
+                MinWidth="170"
+                MaxWidth="260"
+                VerticalAlignment="Center" />
+      <TextBlock Grid.Column="6"
+                 Text="{Binding RxAudioErrorText}"
+                 IsVisible="{Binding RxAudioErrorText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
+                 Foreground="#FFC94C4C"
+                 FontSize="11"
+                 TextTrimming="CharacterEllipsis"
                  VerticalAlignment="Center" />
     </Grid>
   </Grid>

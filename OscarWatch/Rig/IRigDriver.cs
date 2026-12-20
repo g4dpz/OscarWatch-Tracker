@@ -121,4 +121,17 @@ public interface IRigDriver : IDisposable
 
     /// <summary>Switch the spectrum scope to Center mode and set its half-span in Hz (CI-V <c>27 14</c> + <c>27 15</c>).</summary>
     bool TrySetScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz) => false;
+
+    /// <summary>True when the radio and active transport can stream network receive audio (48 kHz mono PCM16LE).</summary>
+    bool SupportsRxAudio => false;
+
+    /// <summary>Raised on the audio receive thread whenever a 48 kHz mono PCM16LE RX audio chunk arrives.</summary>
+    event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Open or close the network receive audio stream.</summary>
+    bool TrySetRxAudioEnabled(bool enabled) => false;
 }

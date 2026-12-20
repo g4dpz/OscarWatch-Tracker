@@ -77,6 +77,9 @@ public sealed class RigController : IRigController, IDisposable
     private IRigDriver? _scopeDriver;
     private volatile bool _scopeRequested;
     private volatile bool _spectrumScopeAvailable;
+    private IRigDriver? _rxAudioDriver;
+    private volatile bool _rxAudioRequested;
+    private volatile bool _rxAudioAvailable;
     private string? _connectedKey;
     private string? _downlinkConnectedKey;
     private string? _uplinkConnectedKey;
@@ -503,6 +506,16 @@ public sealed class RigController : IRigController, IDisposable
 
     public event Action<IcomScopeFrame>? ScopeFrameReceived;
 
+    public bool IsRxAudioAvailable => _rxAudioAvailable;
+
+    public event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived;
+
+    public void SetRxAudioEnabled(bool enabled)
+    {
+        _rxAudioRequested = enabled;
+        Enqueue(new RigCommand(RigCommandKind.SetRxAudioEnabled) { RxAudioEnabled = enabled });
+    }
+
     public void SetSpectrumScopeEnabled(bool enabled)
     {
         _scopeRequested = enabled;
@@ -797,6 +810,10 @@ public sealed class RigController : IRigController, IDisposable
                     ApplySpectrumScopeCenterSpanOnWorker(command.ScopeReceiver, command.ScopeHalfSpanHz);
                     break;
 
+                case RigCommandKind.SetRxAudioEnabled:
+                    ApplyRxAudioEnabledOnWorker(command.RxAudioEnabled);
+                    break;
+
                 case RigCommandKind.SetMainFrequencyHz:
                     ApplyDirectMainFrequencyOnWorker(command.TargetFrequencyHz);
                     break;
@@ -1088,6 +1105,19 @@ public sealed class RigController : IRigController, IDisposable
         }
 
         DetachScopeDriver();
+        if (_rxAudioDriver is { IsConnected: true } activeAudio && _rxAudioRequested)
+        {
+            try
+            {
+                activeAudio.TrySetRxAudioEnabled(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to disable network RX audio before teardown");
+            }
+        }
+
+        DetachRxAudioDriver();
         if (!skipSatelliteModeExit)
             ExitSatelliteModeBeforeTearDown();
         _satelliteModeEngaged = false;
@@ -2155,6 +2185,7 @@ public sealed class RigController : IRigController, IDisposable
                 Log.Information("Rig connected: type={RigType}, endpoint={Endpoint}", settings.Type, FormatSingleEndpoint(settings));
                 TrySetIcomClockOnce(_driver, key);
                 AttachScopeDriver(_driver);
+                AttachRxAudioDriver(_driver);
                 _connectFailureLog.Reset();
                 _lastConnectError = null;
                 _lastConnectErrorKind = SerialPortConnectErrorKind.None;
@@ -2303,6 +2334,7 @@ public sealed class RigController : IRigController, IDisposable
             TrySetIcomClockOnce(_downlinkDriver, downKey);
             TrySetIcomClockOnce(_uplinkDriver, upKey);
             AttachScopeDriver(_downlinkDriver);
+            AttachRxAudioDriver(_downlinkDriver);
 
             _connectFailureLog.Reset();
             _lastConnectError = null;
@@ -4416,6 +4448,19 @@ public sealed class RigController : IRigController, IDisposable
     private void AttachScopeDriver(IRigDriver? driver)
     {
         DetachScopeDriver();
+        if (_rxAudioDriver is { IsConnected: true } activeAudio && _rxAudioRequested)
+        {
+            try
+            {
+                activeAudio.TrySetRxAudioEnabled(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to disable network RX audio before teardown");
+            }
+        }
+
+        DetachRxAudioDriver();
         if (driver is null || !driver.SupportsSpectrumScope)
         {
             _spectrumScopeAvailable = false;
@@ -4495,6 +4540,72 @@ public sealed class RigController : IRigController, IDisposable
         }
     }
 
+    private void AttachRxAudioDriver(IRigDriver? driver)
+    {
+        DetachRxAudioDriver();
+        if (driver is null || !driver.SupportsRxAudio)
+        {
+            _rxAudioAvailable = false;
+            return;
+        }
+
+        _rxAudioDriver = driver;
+        driver.RxAudioPcmReceived += OnDriverRxAudioPcm;
+        _rxAudioAvailable = true;
+
+        if (_rxAudioRequested && driver.IsConnected)
+        {
+            try
+            {
+                driver.TrySetRxAudioEnabled(true);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to enable network RX audio after connect");
+            }
+        }
+    }
+
+    private void DetachRxAudioDriver()
+    {
+        if (_rxAudioDriver is { } prev)
+        {
+            prev.RxAudioPcmReceived -= OnDriverRxAudioPcm;
+            _rxAudioDriver = null;
+        }
+
+        _rxAudioAvailable = false;
+    }
+
+    private void OnDriverRxAudioPcm(ReadOnlyMemory<byte> pcmBytes)
+    {
+        try
+        {
+            RxAudioPcmReceived?.Invoke(pcmBytes);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Network RX audio subscriber threw");
+        }
+    }
+
+    private void ApplyRxAudioEnabledOnWorker(bool enabled)
+    {
+        _rxAudioRequested = enabled;
+        var driver = _rxAudioDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsRxAudio)
+            return;
+
+        try
+        {
+            driver.TrySetRxAudioEnabled(enabled);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to set network RX audio to {Enabled}", enabled);
+        }
+    }
+
     private void ApplyDirectMainFrequencyOnWorker(long targetHz)
     {
         if (targetHz <= 0)
@@ -4562,6 +4673,7 @@ public sealed class RigController : IRigController, IDisposable
         SetCwSpeed,
         SetSpectrumScopeEnabled,
         SetSpectrumScopeCenterSpan,
+        SetRxAudioEnabled,
         SetMainFrequencyHz,
         NudgeMainFrequencyHz,
         Disconnect,
@@ -4614,6 +4726,7 @@ public sealed class RigController : IRigController, IDisposable
         public CwMessage? CwPiece { get; set; }
         public int CwWpm { get; set; }
         public bool ScopeEnabled { get; init; }
+        public bool RxAudioEnabled { get; init; }
         public IcomScopeReceiver ScopeReceiver { get; init; }
         public long ScopeHalfSpanHz { get; init; }
         public long TargetFrequencyHz { get; init; }

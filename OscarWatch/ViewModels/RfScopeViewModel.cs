@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -7,8 +8,14 @@ using OscarWatch.Core.Models;
 using OscarWatch.Core.Radio;
 using OscarWatch.Core.Services;
 using OscarWatch.Localization;
+using OscarWatch.Recording;
 
 namespace OscarWatch.ViewModels;
+
+public sealed record RfScopeAudioDeviceOption(string Id, string DisplayName)
+{
+    public override string ToString() => DisplayName;
+}
 
 /// <summary>
 /// ViewModel for the detachable Icom LAN RF Spectrum &amp; Waterfall window.
@@ -22,6 +29,7 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
 
     private readonly IRigController _rig;
     private readonly ISettingsService _settings;
+    private readonly ILivePcmAudioPlayer _audioPlayer;
     private readonly FrequencyOverlayViewModel? _frequencies;
     private readonly ILocalizationService _l;
     private readonly Func<PassbandIndicatorState?> _getPassbandState;
@@ -34,6 +42,8 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
     private IcomScopeFrame? _pendingFrame;
     private DispatcherTimer? _refreshTimer;
     private string? _lastAutoSpanKey;
+    private bool _audioDevicesLoaded;
+    private bool _suppressOutputDeviceApply;
     private bool _isOpen;
     private bool _disposed;
 
@@ -73,14 +83,36 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _autoSpan;
 
+    [ObservableProperty]
+    private bool _isRxAudioAvailable;
+
+    [ObservableProperty]
+    private bool _isRxAudioEnabled;
+
+    [ObservableProperty]
+    private double _rxAudioVolumePercent;
+
+    [ObservableProperty]
+    private double _rxAudioLevelPercent;
+
+    [ObservableProperty]
+    private string _rxAudioErrorText = "";
+
+    [ObservableProperty]
+    private RfScopeAudioDeviceOption? _selectedOutputDevice;
+
+    public ObservableCollection<RfScopeAudioDeviceOption> OutputDevices { get; } = [];
+
     public RfScopeViewModel(
         IRigController rig,
         ISettingsService settings,
+        ILivePcmAudioPlayer audioPlayer,
         FrequencyOverlayViewModel frequencies,
         ILocalizationService localization)
         : this(
             rig,
             settings,
+            audioPlayer,
             localization,
             frequencies,
             () => frequencies.PassbandState,
@@ -97,6 +129,7 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
     internal RfScopeViewModel(
         IRigController rig,
         ISettingsService settings,
+        ILivePcmAudioPlayer audioPlayer,
         ILocalizationService localization,
         FrequencyOverlayViewModel? frequencies,
         Func<PassbandIndicatorState?> getPassbandState,
@@ -108,6 +141,7 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
     {
         _rig = rig;
         _settings = settings;
+        _audioPlayer = audioPlayer;
         _frequencies = frequencies;
         _l = localization;
         _getPassbandState = getPassbandState;
@@ -122,6 +156,15 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
         _rangeLevel = RfScopeSettings.ClampRange(scopeSettings.RangeLevel);
         _showSatelliteOverlay = scopeSettings.ShowSatelliteOverlay;
         _autoSpan = scopeSettings.AutoSpan;
+        var clampedVol = RfScopeSettings.ClampRxAudioVolume(scopeSettings.RxAudioVolume);
+        _rxAudioVolumePercent = Math.Round(clampedVol * 100.0);
+        _audioPlayer.Volume = (float)clampedVol;
+
+        var defaultOption = new RfScopeAudioDeviceOption("", _l.Get("RfScope.AudioSystemDefault"));
+        OutputDevices.Add(defaultOption);
+        _suppressOutputDeviceApply = true;
+        _selectedOutputDevice = defaultOption;
+        _suppressOutputDeviceApply = false;
 
         RefreshStatusAndOverlays();
     }
@@ -190,6 +233,36 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
             RefreshStatusAndOverlays();
     }
 
+    partial void OnRxAudioVolumePercentChanged(double value)
+    {
+        var clamped = RfScopeSettings.ClampRxAudioVolume(value / 100.0);
+        _audioPlayer.Volume = (float)clamped;
+        _settings.Current.RfScope.RxAudioVolume = clamped;
+        _settings.RequestSave();
+    }
+
+    partial void OnSelectedOutputDeviceChanged(RfScopeAudioDeviceOption? value)
+    {
+        if (_suppressOutputDeviceApply)
+            return;
+
+        var s = _settings.Current.RfScope;
+        s.RxAudioOutputDeviceId = value?.Id ?? "";
+        s.RxAudioOutputDeviceName = string.IsNullOrEmpty(value?.Id) ? "" : value!.DisplayName;
+        _settings.RequestSave();
+
+        if (IsRxAudioEnabled)
+            RestartRxAudioPlayer();
+    }
+
+    partial void OnIsRxAudioEnabledChanged(bool value)
+    {
+        if (value)
+            StartRxAudio();
+        else
+            StopRxAudio();
+    }
+
     public void OnWindowOpened(bool startDispatcherTimer = true)
     {
         if (_disposed || _isOpen)
@@ -206,6 +279,7 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
             _refreshTimer = new DispatcherTimer { Interval = UiRefreshInterval };
             _refreshTimer.Tick += (_, _) => ProcessPendingTick();
             _refreshTimer.Start();
+            LoadOutputDevicesAsync();
         }
     }
 
@@ -222,10 +296,124 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
             _refreshTimer = null;
         }
 
+        if (IsRxAudioEnabled)
+            IsRxAudioEnabled = false;
+        else
+            StopRxAudio();
+
         _rig.ScopeFrameReceived -= OnRigScopeFrameReceived;
         _rig.SetSpectrumScopeEnabled(false);
         Interlocked.Exchange(ref _pendingFrame, null);
     }
+
+    private void LoadOutputDevicesAsync()
+    {
+        if (_audioDevicesLoaded)
+            return;
+
+        _audioDevicesLoaded = true;
+        _ = Task.Run(() =>
+        {
+            IReadOnlyList<AudioInputDevice> devices;
+            try
+            {
+                devices = _audioPlayer.GetOutputDevices();
+            }
+            catch
+            {
+                return;
+            }
+
+            Dispatcher.UIThread.Post(() => ApplyOutputDevices(devices));
+        });
+    }
+
+    internal void ApplyOutputDevices(IReadOnlyList<AudioInputDevice> devices)
+    {
+        var savedId = _settings.Current.RfScope.RxAudioOutputDeviceId ?? "";
+        var savedName = _settings.Current.RfScope.RxAudioOutputDeviceName ?? "";
+
+        _suppressOutputDeviceApply = true;
+        try
+        {
+            OutputDevices.Clear();
+            var defaultOption = new RfScopeAudioDeviceOption("", _l.Get("RfScope.AudioSystemDefault"));
+            OutputDevices.Add(defaultOption);
+            RfScopeAudioDeviceOption? match = null;
+
+            foreach (var d in devices)
+            {
+                var option = new RfScopeAudioDeviceOption(d.Id, d.DisplayName);
+                OutputDevices.Add(option);
+                if (match is null
+                    && ((!string.IsNullOrEmpty(savedId) && string.Equals(d.Id, savedId, StringComparison.OrdinalIgnoreCase))
+                        || (!string.IsNullOrEmpty(savedName) && string.Equals(d.DisplayName, savedName, StringComparison.OrdinalIgnoreCase))))
+                {
+                    match = option;
+                }
+            }
+
+            SelectedOutputDevice = match ?? defaultOption;
+        }
+        finally
+        {
+            _suppressOutputDeviceApply = false;
+        }
+    }
+
+    private void StartRxAudio()
+    {
+        RxAudioErrorText = "";
+        if (!_rig.IsRxAudioAvailable)
+        {
+            IsRxAudioEnabled = false;
+            return;
+        }
+
+        try
+        {
+            var s = _settings.Current.RfScope;
+            _audioPlayer.Volume = (float)RfScopeSettings.ClampRxAudioVolume(s.RxAudioVolume);
+            _audioPlayer.Start(s.RxAudioOutputDeviceId, s.RxAudioOutputDeviceName, IcomAudioJitterBuffer.DefaultSampleRate);
+            _rig.RxAudioPcmReceived -= OnRigRxAudioPcm;
+            _rig.RxAudioPcmReceived += OnRigRxAudioPcm;
+            _rig.SetRxAudioEnabled(true);
+        }
+        catch (Exception ex)
+        {
+            StopRxAudio();
+            RxAudioErrorText = _l.Get("RfScope.AudioFailed", ex.Message);
+            IsRxAudioEnabled = false;
+        }
+    }
+
+    private void RestartRxAudioPlayer()
+    {
+        RxAudioErrorText = "";
+        try
+        {
+            var s = _settings.Current.RfScope;
+            _audioPlayer.Volume = (float)RfScopeSettings.ClampRxAudioVolume(s.RxAudioVolume);
+            _audioPlayer.Start(s.RxAudioOutputDeviceId, s.RxAudioOutputDeviceName, IcomAudioJitterBuffer.DefaultSampleRate);
+        }
+        catch (Exception ex)
+        {
+            StopRxAudio();
+            RxAudioErrorText = _l.Get("RfScope.AudioFailed", ex.Message);
+            IsRxAudioEnabled = false;
+        }
+    }
+
+    private void StopRxAudio()
+    {
+        _rig.RxAudioPcmReceived -= OnRigRxAudioPcm;
+        _rig.SetRxAudioEnabled(false);
+        _audioPlayer.Stop();
+        RxAudioLevelPercent = 0;
+    }
+
+    private void OnRigRxAudioPcm(ReadOnlyMemory<byte> pcmBytes) =>
+        _audioPlayer.WritePcm16Le(pcmBytes.Span);
 
     [RelayCommand]
     private void ResetDisplayLevels()
@@ -308,6 +496,11 @@ public sealed partial class RfScopeViewModel : ObservableObject, IDisposable
             : (radioRxKHz is { } rx && rx > 0 ? (long)Math.Round(rx * 1000.0) : null);
 
         UpdateSatelliteIndicators();
+
+        IsRxAudioAvailable = _rig.IsRxAudioAvailable;
+        if (!IsRxAudioAvailable && IsRxAudioEnabled)
+            IsRxAudioEnabled = false;
+        RxAudioLevelPercent = IsRxAudioEnabled ? Math.Clamp(_audioPlayer.PeakLevel * 100.0, 0.0, 100.0) : 0.0;
 
         var frame = CurrentFrame;
         if (!_rig.IsSpectrumScopeAvailable)

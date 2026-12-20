@@ -14,6 +14,19 @@ internal interface IIcomCivTransport : IDisposable
         remove { }
     }
 
+    /// <summary>True when the transport supports an auxiliary network audio stream (RS-BA1 UDP audio).</summary>
+    bool SupportsAudioStream => false;
+
+    /// <summary>Raised on the audio UDP receive thread when a 48 kHz mono PCM16LE audio chunk arrives.</summary>
+    event Action<ReadOnlyMemory<byte>>? RxAudioPcmReceived
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Open or close the auxiliary network audio stream without interrupting CI-V CAT.</summary>
+    bool SetAudioStreamEnabled(bool enabled) => false;
+
     void Open();
 
     byte[] WriteCommand(ReadOnlySpan<byte> body, int postDelayMs = 50);
