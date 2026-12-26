@@ -373,6 +373,83 @@ public sealed class IcomLanTransportTests
         Assert.Equal(145_950_000, driver.ReadFrequencyHz(RigVfo.Main));
     }
 
+    [Fact]
+    public async Task Tx_audio_streams_concurrently_with_rx_audio_and_cat_and_respects_refcount()
+    {
+        using var radio = new FakeIcomLanRadio { FrequencyHz = 435_100_000 };
+        using var driver = new IcomIc9700Driver(
+            () => CreateTransport(radio), "127.0.0.1", "A2", catDelayMs: 0);
+
+        driver.Open();
+        Assert.True(driver.SupportsTxAudio);
+        Assert.Equal(0, radio.AudioHandshakes);
+
+        // Enable RX + TX concurrently: TX must reuse the already-open UDP audio stream without re-handshaking.
+        Assert.True(driver.TrySetRxAudioEnabled(true));
+        Assert.True(SpinWait.SpinUntil(() => radio.AudioHandshakes >= 1, TimeSpan.FromSeconds(2)));
+        Thread.Sleep(25);
+        var handshakesAfterRx = radio.AudioHandshakes;
+        Assert.True(driver.TrySetTxAudioEnabled(true));
+        Thread.Sleep(25);
+        Assert.Equal(handshakesAfterRx, radio.AudioHandshakes);
+
+        var txPcm = new byte[2800]; // Exceeds 1364-byte MTU, must chunk cleanly
+        for (var i = 0; i < txPcm.Length; i++)
+            txPcm[i] = (byte)((i * 7) & 0xFF);
+
+        var rxReceivedBytes = 0;
+        driver.RxAudioPcmReceived += chunk => Interlocked.Add(ref rxReceivedBytes, chunk.Length);
+        var rxSender = Task.Run(() =>
+        {
+            var rxChunk = new byte[960];
+            for (var i = 0; i < 10; i++)
+            {
+                radio.SendRxAudio(rxChunk);
+                Thread.Sleep(5);
+            }
+        });
+
+        Assert.True(driver.TrySendTxAudioPcm(txPcm));
+        for (var i = 0; i < 4; i++)
+            Assert.Equal(435_100_000, driver.ReadFrequencyHz(RigVfo.Main));
+
+        await rxSender.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(SpinWait.SpinUntil(() => radio.ReceivedTxAudioBytes >= txPcm.Length, TimeSpan.FromSeconds(2)),
+            $"Expected >= {txPcm.Length} TX audio bytes, received {radio.ReceivedTxAudioBytes}");
+        Assert.Equal(txPcm.Length, radio.ReceivedTxAudioBytes);
+        Assert.All(radio.ReceivedTxAudioChunks, chunk => Assert.True(chunk.Length <= IcomTxAudioFrameBuilder.MaxPayloadBytes));
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref rxReceivedBytes) >= 5 * 960, TimeSpan.FromSeconds(2)));
+
+        // Disabling RX while TX is still active must NOT disconnect the shared audio stream.
+        Assert.True(driver.TrySetRxAudioEnabled(false));
+        Thread.Sleep(40);
+        Assert.Equal(0, radio.AudioDisconnects);
+
+        // Disabling TX as well closes the shared audio stream cleanly.
+        Assert.True(driver.TrySetTxAudioEnabled(false));
+        Assert.True(SpinWait.SpinUntil(() => radio.AudioDisconnects >= 1, TimeSpan.FromSeconds(2)));
+        Assert.Equal(435_100_000, driver.ReadFrequencyHz(RigVfo.Main));
+    }
+
+    [Fact]
+    public void Rx_rf_gain_reads_and_writes_over_lan_civ()
+    {
+        using var radio = new FakeIcomLanRadio { RxRfGainLevel = 200 };
+        using var driver = new IcomIc9700Driver(
+            () => CreateTransport(radio), "127.0.0.1", "A2", catDelayMs: 0);
+
+        driver.Open();
+        Assert.True(driver.SupportsRxRfGain);
+        Assert.True(driver.TryReadRxRfGainLevel(out var initial));
+        Assert.Equal(200, initial);
+
+        Assert.True(driver.TrySetRxRfGainLevel(128));
+        Assert.Equal(128, radio.RxRfGainLevel);
+
+        Assert.True(driver.TryReadRxRfGainLevel(out var updated));
+        Assert.Equal(128, updated);
+    }
+
     private static IcomLanTransport CreateTransport(FakeIcomLanRadio radio) =>
         new("127.0.0.1", radio.ControlPort, radio.User, radio.Password, Ic9700Civ, 0, FastTimings);
 
@@ -411,8 +488,12 @@ public sealed class IcomLanTransportTests
         public string Password { get; init; } = "secret";
         public string? BusyClient { get; init; }
         public long FrequencyHz { get; init; } = 145_900_000;
+        public int RxRfGainLevel { get; set; } = 255;
         public volatile bool Silent;
         public ConcurrentQueue<byte[]> CivFrames { get; } = new();
+        public ConcurrentQueue<byte[]> ReceivedTxAudioChunks { get; } = new();
+        private int _receivedTxAudioBytes;
+        public int ReceivedTxAudioBytes => Volatile.Read(ref _receivedTxAudioBytes);
         public int Logins => Volatile.Read(ref _logins);
         public int TokenRemoves => Volatile.Read(ref _tokenRemoves);
         public int ControlDisconnects => Volatile.Read(ref _controlDisconnects);
@@ -581,9 +662,29 @@ public sealed class IcomLanTransportTests
             if (frame.Length < 6 || frame[3] != IcomLanPackets.ControllerAddress)
                 return;
 
-            byte[] reply = frame[4] == 0x03
-                ? [0xFE, 0xFE, 0xE0, frame[2], 0x03, .. IcomCivCodec.EncodeSetFrequencyHz(FrequencyHz)[1..], 0xFD]
-                : [0xFE, 0xFE, 0xE0, frame[2], 0xFB, 0xFD];
+            byte[] reply;
+            if (frame[4] == 0x03)
+            {
+                reply = [0xFE, 0xFE, 0xE0, frame[2], 0x03, .. IcomCivCodec.EncodeSetFrequencyHz(FrequencyHz)[1..], 0xFD];
+            }
+            else if (frame[4] == 0x14 && frame.Length >= 7 && frame[5] == 0x02)
+            {
+                if (frame.Length == 7)
+                {
+                    var (hi, lo) = IcomCivCodec.EncodeLevel255(RxRfGainLevel);
+                    reply = [0xFE, 0xFE, 0xE0, frame[2], 0x14, 0x02, hi, lo, 0xFD];
+                }
+                else
+                {
+                    if (IcomCivCodec.DecodeRxRfGainFromResponse(frame) is { } parsed)
+                        RxRfGainLevel = parsed;
+                    reply = [0xFE, 0xFE, 0xE0, frame[2], 0xFB, 0xFD];
+                }
+            }
+            else
+            {
+                reply = [0xFE, 0xFE, 0xE0, frame[2], 0xFB, 0xFD];
+            }
             var packet = IcomLanPackets.CivData(RadioSid, endpoint.ClientSid, 0, reply);
             BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), endpoint.NextSeq());
             endpoint.Send(packet);
@@ -591,9 +692,12 @@ public sealed class IcomLanTransportTests
 
         private void HandleAudio(Endpoint endpoint, byte[] p)
         {
-            // Audio handshake & disconnect are tracked in Serve(); nothing else required for RX streaming tests.
             _ = endpoint;
-            _ = p;
+            if (IcomLanPackets.TryGetAudioPayload(p, out var payload) && payload.Length > 0)
+            {
+                ReceivedTxAudioChunks.Enqueue(payload.ToArray());
+                Interlocked.Add(ref _receivedTxAudioBytes, payload.Length);
+            }
         }
 
         private byte[] ConnInfo(Endpoint endpoint, string client)

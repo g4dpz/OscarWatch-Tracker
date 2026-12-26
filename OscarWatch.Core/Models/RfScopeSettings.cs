@@ -18,6 +18,14 @@ public sealed class RfScopeSettings
     public const double MinRxAudioVolume = 0.0;
     public const double MaxRxAudioVolume = 1.5;
 
+    public const double DefaultTxMicGain = 1.0;
+    public const double MinTxMicGain = 0.0;
+    public const double MaxTxMicGain = 2.0;
+
+    public const int DefaultTxWatchdogSeconds = 120;
+    public const int MinTxWatchdogSeconds = 10;
+    public const int MaxTxWatchdogSeconds = 120;
+
     public int? WindowWidth { get; set; }
     public int? WindowHeight { get; set; }
     public int? WindowX { get; set; }
@@ -44,8 +52,30 @@ public sealed class RfScopeSettings
     /// <summary>Durable PortAudio output device display name for Icom LAN receive audio.</summary>
     public string RxAudioOutputDeviceName { get; set; } = "";
 
+    /// <summary>Explicit opt-in in Settings → Radio allowing network TX microphone audio &amp; CAT PTT from RF Scope. Off by default.</summary>
+    public bool EnableLanPtt { get; set; }
+
+    /// <summary>Maximum continuous LAN PTT key-down duration in seconds (10..120, hard max 120 s).</summary>
+    public int TxWatchdogSeconds { get; set; } = DefaultTxWatchdogSeconds;
+
+    /// <summary>Microphone gain multiplier for Icom LAN transmit audio (0.0..2.0).</summary>
+    public double TxMicGain { get; set; } = DefaultTxMicGain;
+
+    /// <summary>Durable PortAudio input device id for Icom LAN transmit microphone. Empty = system default.</summary>
+    public string TxAudioInputDeviceId { get; set; } = "";
+
+    /// <summary>Durable PortAudio input device display name for Icom LAN transmit microphone.</summary>
+    public string TxAudioInputDeviceName { get; set; } = "";
+
+    /// <summary>When true, mutes local RX speaker playback while PTT is keyed (useful without headphones).</summary>
+    public bool MuteRxOnTx { get; set; }
+
     public static int ClampFloor(int value) => Math.Clamp(value, MinFloorLevel, MaxFloorLevel);
     public static int ClampRange(int value) => Math.Clamp(value, MinRangeLevel, MaxRangeLevel);
     public static double ClampRxAudioVolume(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinRxAudioVolume, MaxRxAudioVolume) : DefaultRxAudioVolume;
+    public static double ClampTxMicGain(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinTxMicGain, MaxTxMicGain) : DefaultTxMicGain;
+    public static int ClampTxWatchdogSeconds(int value) =>
+        Math.Clamp(value, MinTxWatchdogSeconds, MaxTxWatchdogSeconds);
 }

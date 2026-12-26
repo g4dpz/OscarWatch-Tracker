@@ -169,6 +169,33 @@ public interface IRigController
     {
     }
 
+    /// <summary>True when the connected rig supports network transmit audio and CAT PTT.</summary>
+    bool IsTxAudioAvailable => false;
+
+    /// <summary>Open or close the transmit side of the network audio stream on the connected rig.</summary>
+    void SetTxAudioEnabled(bool enabled)
+    {
+    }
+
+    /// <summary>Send one 48 kHz mono PCM16LE transmit audio chunk directly to the network audio stream.</summary>
+    bool TrySendTxAudioPcm(ReadOnlySpan<byte> pcmBytes) => false;
+
+    /// <summary>True when the connected receive rig can read and set receive RF gain over CAT.</summary>
+    bool IsRxRfGainAvailable => false;
+
+    /// <summary>Most recently read or written receive RF gain level (0–255), or null when unavailable/unread.</summary>
+    int? RxRfGainLevel => null;
+
+    /// <summary>Asynchronously request a fresh receive RF gain read from the connected rig (coalesced).</summary>
+    void RequestRxRfGainRefresh()
+    {
+    }
+
+    /// <summary>Asynchronously set receive RF gain (0–255) on the connected rig (coalesced so rapid drags never flood CAT).</summary>
+    void SetRxRfGainLevel(int level0To255)
+    {
+    }
+
     /// <summary>Directly set the Main/receive VFO frequency in Hz (used by RF scope click-to-tune when not tracking a linear passband).</summary>
     void SetMainFrequencyHz(long hz)
     {

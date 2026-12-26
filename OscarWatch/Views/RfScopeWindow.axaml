@@ -7,12 +7,24 @@
         x:Class="OscarWatch.Views.RfScopeWindow"
         x:DataType="vm:RfScopeViewModel"
         Title="{Binding WindowTitle}"
-        Width="860"
-        Height="510"
-        MinWidth="540"
-        MinHeight="350"
+        Width="880"
+        Height="545"
+        MinWidth="580"
+        MinHeight="380"
         WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="10" RowSpacing="8">
+  <Window.Styles>
+    <Style Selector="Button.ptt-button.tx-active">
+      <Setter Property="Background" Value="#FFC93B3B" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="BorderBrush" Value="#FFE86666" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.ptt-button.tx-active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#FFD94848" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="10" RowSpacing="8">
     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
       <Border Grid.Column="0"
               IsVisible="{Binding HasSatelliteBadge}"
@@ -61,7 +73,7 @@
                                StatusOverlayText="{Binding StatusOverlayText}" />
     </Border>
 
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,130,Auto,130,Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,110,Auto,110,Auto,Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
       <TextBlock Grid.Column="0"
                  Text="{loc:Localize Key=RfScope.Floor}"
                  FontSize="12"
@@ -84,7 +96,26 @@
               Content="{loc:Localize Key=RfScope.ResetLevels}"
               Command="{Binding ResetDisplayLevelsCommand}"
               Padding="8,3" />
-      <TextBlock Grid.Column="5"
+      <StackPanel Grid.Column="5"
+                  Orientation="Horizontal"
+                  Spacing="8"
+                  Margin="6,0,0,0"
+                  IsVisible="{Binding IsRxRfGainAvailable}"
+                  VerticalAlignment="Center">
+        <TextBlock Text="{loc:Localize Key=RfScope.RfGain}"
+                   FontSize="12"
+                   VerticalAlignment="Center" />
+        <Slider Width="110"
+                Minimum="0"
+                Maximum="100"
+                Value="{Binding RxRfGainPercent, Mode=TwoWay}"
+                VerticalAlignment="Center" />
+        <TextBlock Text="{Binding RxRfGainPercentText}"
+                   FontSize="12"
+                   MinWidth="34"
+                   VerticalAlignment="Center" />
+      </StackPanel>
+      <TextBlock Grid.Column="6"
                  Text="{loc:Localize Key=RfScope.Hint}"
                  FontSize="11"
                  HorizontalAlignment="Right"
@@ -130,6 +161,61 @@
       <TextBlock Grid.Column="6"
                  Text="{Binding RxAudioErrorText}"
                  IsVisible="{Binding RxAudioErrorText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
+                 Foreground="#FFC94C4C"
+                 FontSize="11"
+                 TextTrimming="CharacterEllipsis"
+                 VerticalAlignment="Center" />
+    </Grid>
+
+    <Grid Grid.Row="4"
+          IsVisible="{Binding IsLanPttSettingEnabled}"
+          ColumnDefinitions="Auto,84,Auto,110,Auto,Auto,Auto,*"
+          ColumnSpacing="10"
+          VerticalAlignment="Center">
+      <Button x:Name="PttButton"
+              Grid.Column="0"
+              Classes="ptt-button"
+              Classes.tx-active="{Binding IsTransmitting}"
+              Content="{Binding PttButtonText}"
+              Command="{Binding TogglePttCommand}"
+              IsEnabled="{Binding IsTxPttAvailable}"
+              MinWidth="96"
+              Padding="10,4"
+              VerticalAlignment="Center" />
+      <ProgressBar Grid.Column="1"
+                   Minimum="0"
+                   Maximum="100"
+                   Value="{Binding TxAudioLevelPercent}"
+                   Height="8"
+                   MinWidth="72"
+                   Foreground="#FFE05A47"
+                   VerticalAlignment="Center" />
+      <TextBlock Grid.Column="2"
+                 Text="{loc:Localize Key=RfScope.MicGain}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <Slider Grid.Column="3"
+              Minimum="0"
+              Maximum="200"
+              Value="{Binding TxMicGainPercent, Mode=TwoWay}"
+              VerticalAlignment="Center" />
+      <TextBlock Grid.Column="4"
+                 Text="{loc:Localize Key=RfScope.AudioInput}"
+                 FontSize="12"
+                 VerticalAlignment="Center" />
+      <ComboBox Grid.Column="5"
+                ItemsSource="{Binding InputDevices}"
+                SelectedItem="{Binding SelectedInputDevice, Mode=TwoWay}"
+                MinWidth="160"
+                MaxWidth="240"
+                VerticalAlignment="Center" />
+      <CheckBox Grid.Column="6"
+                Content="{loc:Localize Key=RfScope.MuteRxOnTx}"
+                IsChecked="{Binding MuteRxOnTx, Mode=TwoWay}"
+                VerticalAlignment="Center" />
+      <TextBlock Grid.Column="7"
+                 Text="{Binding TxAudioErrorText}"
+                 IsVisible="{Binding TxAudioErrorText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"
                  Foreground="#FFC94C4C"
                  FontSize="11"
                  TextTrimming="CharacterEllipsis"

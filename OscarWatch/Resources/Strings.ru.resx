@@ -9216,4 +9216,34 @@ LOS: {2}
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>Ошибка звука: {0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>Включить LAN PTT и TX-аудио в окне RF Scope</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>Таймаут TX по LAN (секунд, макс. 120)</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>Разрешает передачу звука с микрофона и CAT PTT из окна RF Scope. Перед передачей установите MOD Input на трансивере в MIC,LAN (или LAN).</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>Мик.</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>Вход</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>Глушить RX при TX</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>Достигнут таймаут TX ({0} с) — передача отключена.</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>Ошибка TX-аудио: {0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>Усиление ВЧ</value>
+  </data>
 </root>

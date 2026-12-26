@@ -24,8 +24,14 @@ internal interface IIcomCivTransport : IDisposable
         remove { }
     }
 
-    /// <summary>Open or close the auxiliary network audio stream without interrupting CI-V CAT.</summary>
+    /// <summary>Open or close the auxiliary network receive audio stream without interrupting CI-V CAT.</summary>
     bool SetAudioStreamEnabled(bool enabled) => false;
+
+    /// <summary>Open or close the transmit side of the auxiliary network audio stream.</summary>
+    bool SetTxAudioStreamEnabled(bool enabled) => false;
+
+    /// <summary>Send one 48 kHz mono PCM16LE transmit audio buffer over the auxiliary network audio stream.</summary>
+    bool SendTxAudioPcm(ReadOnlySpan<byte> pcmBytes) => false;
 
     void Open();
 

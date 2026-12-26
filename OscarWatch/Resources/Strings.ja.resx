@@ -9216,4 +9216,34 @@ LOS: {2} UTC
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>音声エラー: {0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>RFスコープでLAN PTTと送信音声を有効にする</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>LAN送信タイムアウト（秒、最大120）</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>RFスコープ画面からマイク音声とCAT PTTによる送信を許可します。送信前に無線機のMOD入力をMIC,LAN（またはLAN）に設定してください。</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>マイク</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>入力</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>送信時に受信ミュート</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>送信タイムアウト（{0}秒）に達したため自動停止しました。</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>送信音声エラー: {0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>RFゲイン</value>
+  </data>
 </root>

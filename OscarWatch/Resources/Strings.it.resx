@@ -9216,4 +9216,34 @@ Ultima versione: {1} ({2})</value>
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>Errore audio: {0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>Abilita PTT LAN e audio TX in RF Scope</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>Timeout TX LAN (secondi, max 120)</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>Consente di trasmettere audio microfonico e PTT CAT dalla finestra RF Scope. Impostare MOD Input della radio su MIC,LAN (o LAN) prima di trasmettere.</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>Mic</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>Ingresso</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>Silenzia RX in TX</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>Timeout TX raggiunto ({0} s) — rilascio automatico.</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>Errore audio TX: {0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>RF Gain</value>
+  </data>
 </root>

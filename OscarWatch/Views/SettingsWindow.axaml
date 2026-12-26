@@ -1211,6 +1211,24 @@
                       HorizontalAlignment="Left"
                       MinWidth="140" />
             </StackPanel>
+            <StackPanel Spacing="8" IsVisible="{Binding ShowIcomLanPttSettings}">
+              <CheckBox Content="{loc:Localize Key=Settings.Radio.IcomLanEnablePtt}"
+                        IsChecked="{Binding RfScopeEnableLanPtt, Mode=TwoWay}" />
+              <StackPanel Spacing="4"
+                          Margin="24,0,0,0"
+                          IsVisible="{Binding RfScopeEnableLanPtt}">
+                <TextBlock Text="{loc:Localize Key=Settings.Radio.IcomLanTxTimeout}" />
+                <NumericUpDown Value="{Binding RfScopeTxWatchdogSeconds, Mode=TwoWay}"
+                               Minimum="10"
+                               Maximum="120"
+                               Increment="10"
+                               FormatString="F0" />
+              </StackPanel>
+              <TextBlock Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                         FontSize="11"
+                         TextWrapping="Wrap"
+                         Text="{loc:Localize Key=Settings.Radio.IcomLanPttHint}" />
+            </StackPanel>
             <TextBlock Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                        FontSize="11"
                        TextWrapping="Wrap"

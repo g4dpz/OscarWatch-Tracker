@@ -80,12 +80,14 @@ internal sealed class IcomLanTransport : IIcomCivTransport
     private IPAddress? _resolvedAddress;
     private int _audioPort;
     private int _loggedFirstAudioHeader;
+    private int _txAudioSendSeq;
     private ushort _innerSeq;
     private ushort _civSeq;
     private Timer? _timer;
     private long _lastReauthTicks;
     private int _ticking;
-    private volatile bool _audioRequested;
+    private volatile bool _rxAudioRequested;
+    private volatile bool _txAudioRequested;
     private volatile bool _open;
     private volatile bool _linkLost;
     private volatile bool _disposed;
@@ -120,10 +122,46 @@ internal sealed class IcomLanTransport : IIcomCivTransport
 
     public bool SetAudioStreamEnabled(bool enabled)
     {
-        _audioRequested = enabled;
+        _rxAudioRequested = enabled;
+        return SyncAudioStreamState();
+    }
+
+    public bool SetTxAudioStreamEnabled(bool enabled)
+    {
+        _txAudioRequested = enabled;
+        return SyncAudioStreamState();
+    }
+
+    public bool SendTxAudioPcm(ReadOnlySpan<byte> pcmBytes)
+    {
+        var audio = _audio;
+        if (!IsOpen || audio is null || !audio.IsReady || audio.RemoteDisconnected || pcmBytes.Length < 2)
+            return false;
+
+        try
+        {
+            var sentAny = false;
+            IcomTxAudioFrameBuilder.SliceIntoMtuChunks(pcmBytes, slice =>
+            {
+                var seq = (ushort)Interlocked.Increment(ref _txAudioSendSeq);
+                audio.SendTracked(IcomLanPackets.AudioData(audio.LocalSid, audio.RemoteSid, seq, slice));
+                sentAny = true;
+            });
+            return sentAny;
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            Log.Debug(ex, "Icom LAN TX audio send failed");
+            return false;
+        }
+    }
+
+    private bool SyncAudioStreamState()
+    {
+        var wanted = _rxAudioRequested || _txAudioRequested;
         lock (_audioGate)
         {
-            if (!enabled)
+            if (!wanted)
             {
                 CloseAudioLocked();
                 return true;
@@ -303,7 +341,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
             civPort,
             audioPort);
 
-        if (_audioRequested)
+        if (_rxAudioRequested || _txAudioRequested)
         {
             lock (_audioGate)
                 OpenAudioLocked();
@@ -715,6 +753,7 @@ internal sealed class IcomLanTransport : IIcomCivTransport
             audio.IdleEnabled = true;
             audio.Handler = OnAudioPacket;
             Interlocked.Exchange(ref _loggedFirstAudioHeader, 0);
+            Interlocked.Exchange(ref _txAudioSendSeq, 0);
             _audio = audio;
             audio = null;
             Log.Information("Icom LAN audio stream open to {Host}:{AudioPort}", _host, _audioPort);

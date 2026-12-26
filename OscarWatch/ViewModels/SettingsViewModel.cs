@@ -620,6 +620,12 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
     private string _comPortConflictText = "";
 
     [ObservableProperty]
+    private bool _rfScopeEnableLanPtt;
+
+    [ObservableProperty]
+    private int _rfScopeTxWatchdogSeconds = RfScopeSettings.DefaultTxWatchdogSeconds;
+
+    [ObservableProperty]
     private bool _showDualRadioIncomplete;
 
     [ObservableProperty]
@@ -862,6 +868,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         DualRadioEnabled
         && (RigSettings.IsKenwoodHfEndpoint(SelectedDownlinkRigTypeChoice?.Value ?? RigType.None)
             || RigSettings.IsKenwoodHfEndpoint(SelectedUplinkRigTypeChoice?.Value ?? RigType.None));
+
+    public bool ShowIcomLanPttSettings => RigIcomLan.ShowLanFields || UplinkIcomLan.ShowLanFields;
 
     public bool ShowRigSingleConfig => !DualRadioEnabled;
 
@@ -1112,6 +1120,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(ShowRigRegion));
                 RefreshComPortConflictIfReady();
             }
+            if (e.PropertyName is nameof(IcomLanSettingsViewModel.UsesLan) or nameof(IcomLanSettingsViewModel.ShowLanFields))
+                OnPropertyChanged(nameof(ShowIcomLanPttSettings));
         };
         DownlinkIcomLan.PropertyChanged += (_, e) =>
         {
@@ -1128,6 +1138,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
                 OnPropertyChanged(nameof(ShowUplinkSerialFields));
                 RefreshComPortConflictIfReady();
             }
+            if (e.PropertyName is nameof(IcomLanSettingsViewModel.UsesLan) or nameof(IcomLanSettingsViewModel.ShowLanFields))
+                OnPropertyChanged(nameof(ShowIcomLanPttSettings));
         };
         _cloudlogLookup = cloudlogLookup;
         _qrzCallbook = qrzCallbook;
@@ -1696,6 +1708,8 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
         DownlinkIcomLan.ApplyTo(_settings.Current.Rig.Downlink);
         UplinkIcomLan.ApplyTo(_settings.Current.Rig.Uplink);
         RigIcomLan.ApplyTo(_settings.Current.Rig);
+        _settings.Current.RfScope.EnableLanPtt = RfScopeEnableLanPtt;
+        _settings.Current.RfScope.TxWatchdogSeconds = RfScopeSettings.ClampTxWatchdogSeconds(RfScopeTxWatchdogSeconds);
         _settings.Current.Cloudlog = new CloudlogSettings
         {
             Enabled = CloudlogEnabled,
@@ -2175,6 +2189,9 @@ public partial class SettingsViewModel : ViewModelBase, IDisposable
             UplinkKenwood.Load(up);
             DownlinkIcomLan.Load(down);
             UplinkIcomLan.Load(up);
+            RfScopeEnableLanPtt = _settings.Current.RfScope.EnableLanPtt;
+            RfScopeTxWatchdogSeconds = RfScopeSettings.ClampTxWatchdogSeconds(_settings.Current.RfScope.TxWatchdogSeconds);
+            OnPropertyChanged(nameof(ShowIcomLanPttSettings));
             var downOwnsNetworkFields = RigSettings.IsKenwoodLanCapable(down.Type)
                 || RigSettings.IsIcomLanEndpoint(down.Type);
             DownlinkNetworkHost = downOwnsNetworkFields

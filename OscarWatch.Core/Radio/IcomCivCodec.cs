@@ -106,19 +106,41 @@ public static class IcomCivCodec
         return [0x14, 0x0A, high, low];
     }
 
+    /// <summary>CI-V body to read receive RF gain (command 0x14 sub 0x02).</summary>
+    public static byte[] EncodeReadRxRfGainCommand() => [0x14, 0x02];
+
+    /// <summary>CI-V body to set receive RF gain (command 0x14 sub 0x02, level 0–255).</summary>
+    public static byte[] EncodeWriteRxRfGainCommand(int level0To255)
+    {
+        var (high, low) = EncodeLevel255(level0To255);
+        return [0x14, 0x02, high, low];
+    }
+
     /// <summary>
     /// Decodes a 0x14 0x0A RF-power response. Data is four BCD digits (0000–0255)
     /// packed into two bytes (minimum to maximum RF power setting).
     /// </summary>
-    public static int? DecodeLevel255FromResponse(ReadOnlySpan<byte> response)
+    public static int? DecodeLevel255FromResponse(ReadOnlySpan<byte> response) =>
+        DecodeLevel255FromResponse(response, 0x0A);
+
+    /// <summary>
+    /// Decodes a 0x14 0x02 receive RF-gain response (0000–0255 packed BCD).
+    /// </summary>
+    public static int? DecodeRxRfGainFromResponse(ReadOnlySpan<byte> response) =>
+        DecodeLevel255FromResponse(response, 0x02);
+
+    /// <summary>
+    /// Decodes a 0x14 &lt;subCommand&gt; level response (0000–0255 packed BCD).
+    /// </summary>
+    public static int? DecodeLevel255FromResponse(ReadOnlySpan<byte> response, byte subCommand)
     {
         if (response.Length < 8)
             return null;
 
-        // Prefer FE FE … 14 0A d0 d1 … FD
+        // Prefer FE FE … 14 <subCommand> d0 d1 … FD
         for (var i = 0; i < response.Length - 3; i++)
         {
-            if (response[i] != 0x14 || response[i + 1] != 0x0A)
+            if (response[i] != 0x14 || response[i + 1] != subCommand)
                 continue;
             if (i + 3 >= response.Length)
                 break;
@@ -127,6 +149,18 @@ public static class IcomCivCodec
 
         return null;
     }
+
+    /// <summary>Maps a 0–100% receive RF gain value to the Icom 0–255 CI-V level.</summary>
+    public static int RfGainPercentToLevel255(double percent)
+    {
+        if (!double.IsFinite(percent))
+            return 255;
+        return Math.Clamp((int)Math.Round(Math.Clamp(percent, 0.0, 100.0) * 255.0 / 100.0), 0, 255);
+    }
+
+    /// <summary>Maps an Icom 0–255 CI-V RF gain level to 0–100%.</summary>
+    public static double Level255ToRfGainPercent(int level0To255) =>
+        Math.Round(Math.Clamp(level0To255, 0, 255) * 100.0 / 255.0);
 
     /// <summary>Encode a 0–255 level as two packed-BCD bytes (0000–0255).</summary>
     public static (byte High, byte Low) EncodeLevel255(int level)

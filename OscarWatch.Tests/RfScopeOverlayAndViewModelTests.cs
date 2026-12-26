@@ -1,7 +1,9 @@
 using OscarWatch.Core.Display;
+using OscarWatch.Core.Hardware;
 using OscarWatch.Core.Models;
 using OscarWatch.Core.Radio;
 using OscarWatch.Core.Services;
+using OscarWatch.Hardware;
 using OscarWatch.Localization;
 using OscarWatch.Recording;
 using OscarWatch.Rig;
@@ -272,6 +274,266 @@ public sealed class RfScopeOverlayAndViewModelTests
         Assert.Equal([true, false], fakeDriver.ScopeToggleHistory);
     }
 
+    [Fact]
+    public void RfScopeViewModel_blocks_lan_ptt_when_disabled_in_settings()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsTxAudioAvailable = true };
+        var settings = new StubSettingsService();
+        settings.Current.RfScope.EnableLanPtt = false;
+        var player = new StubLivePcmAudioPlayer();
+        var capturer = new StubLivePcmAudioCapturer();
+
+        using var vm = new RfScopeViewModel(
+            rig, settings, player, LocalizationService.Instance,
+            frequencies: null, () => null, () => 0.0, () => null, null,
+            audioCapturer: capturer);
+        vm.OnWindowOpened(startDispatcherTimer: false);
+
+        Assert.False(vm.IsLanPttSettingEnabled);
+        Assert.False(vm.IsTxPttAvailable);
+
+        vm.TogglePttCommand.Execute(null);
+        vm.StartMomentaryPtt();
+
+        Assert.False(vm.IsTransmitting);
+        Assert.Empty(rig.PttCalls);
+        Assert.Empty(rig.TxAudioEnabledCalls);
+        Assert.Equal(0, capturer.StartCalls);
+    }
+
+    [Fact]
+    public void RfScopeViewModel_manages_tx_lifecycle_mute_rx_and_silence_tail()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsRxAudioAvailable = true, IsTxAudioAvailable = true };
+        var settings = new StubSettingsService();
+        settings.Current.RfScope.EnableLanPtt = true;
+        settings.Current.RfScope.TxWatchdogSeconds = 90;
+        settings.Current.RfScope.RxAudioVolume = 0.75;
+        settings.Current.RfScope.MuteRxOnTx = true;
+        var player = new StubLivePcmAudioPlayer();
+        var capturer = new StubLivePcmAudioCapturer { PeakLevelToReport = 0.6f };
+        var now = new DateTime(2026, 12, 20, 18, 0, 0, DateTimeKind.Utc);
+        var markerPath = Path.Combine(Path.GetTempPath(), $"oscarwatch-rfscope-ptt-{Guid.NewGuid():N}.marker");
+        var marker = new PttSessionMarker(markerPath);
+
+        try
+        {
+            using var vm = new RfScopeViewModel(
+                rig, settings, player, LocalizationService.Instance,
+                frequencies: null, () => null, () => 0.0, () => null, null,
+                audioCapturer: capturer,
+                utcNow: () => now,
+                pttMarker: marker);
+            vm.OnWindowOpened(startDispatcherTimer: false);
+            vm.IsRxAudioEnabled = true;
+            Assert.Equal(0.75f, player.Volume, 3);
+
+            vm.TogglePttCommand.Execute(null);
+            Assert.True(vm.IsTransmitting);
+            Assert.True(capturer.IsCapturing);
+            Assert.True(marker.Exists);
+            Assert.Equal([true], rig.TxAudioEnabledCalls);
+            Assert.Equal([true], rig.PttCalls);
+            Assert.Equal(0f, player.Volume);
+
+            // Stream a mic chunk and advance clock by 12 s
+            capturer.EmitPcm(new byte[960]);
+            Assert.Equal(960, rig.TxAudioBytesSent);
+            now = now.AddSeconds(12);
+            vm.ProcessPendingTick();
+            Assert.Equal("TX 0:12 / 1:30", vm.PttButtonText);
+            Assert.InRange(vm.TxAudioLevelPercent, 59.0, 61.0);
+
+            // StopMomentaryPtt must NOT drop a latched click-toggle TX
+            vm.StopMomentaryPtt();
+            Assert.True(vm.IsTransmitting);
+
+            // Second toggle unkeys, sends silence tail, restores RX volume, clears marker
+            vm.TogglePttCommand.Execute(null);
+            Assert.False(vm.IsTransmitting);
+            Assert.False(capturer.IsCapturing);
+            Assert.False(marker.Exists);
+            Assert.Equal([true, false], rig.PttCalls);
+            Assert.Equal([true, false], rig.TxAudioEnabledCalls);
+            Assert.Equal(960 + 3840, rig.TxAudioBytesSent); // 960 mic + 40 ms silence tail
+            Assert.Equal(0.75f, player.Volume, 3);
+            Assert.Equal("PTT", vm.PttButtonText);
+        }
+        finally
+        {
+            marker.Clear();
+        }
+    }
+
+    [Fact]
+    public void RfScopeViewModel_watchdog_and_safety_guards_auto_unkey()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsTxAudioAvailable = true };
+        var settings = new StubSettingsService();
+        settings.Current.RfScope.EnableLanPtt = true;
+        settings.Current.RfScope.TxWatchdogSeconds = 15;
+        var player = new StubLivePcmAudioPlayer();
+        var capturer = new StubLivePcmAudioCapturer();
+        var now = new DateTime(2026, 12, 20, 18, 10, 0, DateTimeKind.Utc);
+
+        using var vm = new RfScopeViewModel(
+            rig, settings, player, LocalizationService.Instance,
+            frequencies: null, () => null, () => 0.0, () => null, null,
+            audioCapturer: capturer,
+            utcNow: () => now);
+        vm.OnWindowOpened(startDispatcherTimer: false);
+
+        // 1. Watchdog expiry auto-unkeys
+        vm.TogglePttCommand.Execute(null);
+        Assert.True(vm.IsTransmitting);
+        now = now.AddSeconds(15);
+        vm.ProcessPendingTick();
+        Assert.False(vm.IsTransmitting);
+        Assert.Contains("15", vm.TxAudioErrorText);
+        Assert.Equal([true, false], rig.PttCalls);
+
+        // 2. Flipping EnableLanPtt off mid-TX unkeys immediately
+        vm.TogglePttCommand.Execute(null);
+        Assert.True(vm.IsTransmitting);
+        settings.Current.RfScope.EnableLanPtt = false;
+        vm.ProcessPendingTick();
+        Assert.False(vm.IsTransmitting);
+        Assert.Equal([true, false, true, false], rig.PttCalls);
+
+        // 3. Re-enable, test momentary PTT + window close auto-unkey
+        settings.Current.RfScope.EnableLanPtt = true;
+        vm.ProcessPendingTick();
+        vm.StartMomentaryPtt();
+        Assert.True(vm.IsTransmitting);
+        vm.StopMomentaryPtt();
+        Assert.False(vm.IsTransmitting);
+
+        vm.TogglePttCommand.Execute(null);
+        Assert.True(vm.IsTransmitting);
+        vm.OnWindowClosed();
+        Assert.False(vm.IsTransmitting);
+        Assert.False(rig.PttCalls[^1]);
+    }
+
+    [Fact]
+    public void RfScopeViewModel_unkeys_safely_when_mic_capture_fails()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController { IsSpectrumScopeAvailable = true, IsTxAudioAvailable = true };
+        var settings = new StubSettingsService();
+        settings.Current.RfScope.EnableLanPtt = true;
+        var player = new StubLivePcmAudioPlayer();
+        var capturer = new StubLivePcmAudioCapturer { ThrowOnStart = new InvalidOperationException("No microphone") };
+
+        using var vm = new RfScopeViewModel(
+            rig, settings, player, LocalizationService.Instance,
+            frequencies: null, () => null, () => 0.0, () => null, null,
+            audioCapturer: capturer);
+        vm.OnWindowOpened(startDispatcherTimer: false);
+
+        vm.TogglePttCommand.Execute(null);
+
+        Assert.False(vm.IsTransmitting);
+        Assert.Contains("No microphone", vm.TxAudioErrorText);
+        Assert.Equal([false], rig.PttCalls);
+        Assert.Equal([true, false], rig.TxAudioEnabledCalls);
+    }
+
+    [Fact]
+    public void IcomCivCodec_encodes_and_decodes_rx_rf_gain_and_percent_conversion()
+    {
+        Assert.Equal(new byte[] { 0x14, 0x02 }, IcomCivCodec.EncodeReadRxRfGainCommand());
+        Assert.Equal(new byte[] { 0x14, 0x02, 0x00, 0x00 }, IcomCivCodec.EncodeWriteRxRfGainCommand(-10));
+        Assert.Equal(new byte[] { 0x14, 0x02, 0x01, 0x28 }, IcomCivCodec.EncodeWriteRxRfGainCommand(128));
+        Assert.Equal(new byte[] { 0x14, 0x02, 0x02, 0x55 }, IcomCivCodec.EncodeWriteRxRfGainCommand(999));
+
+        byte[] rfGainReply = [0xFE, 0xFE, 0xE0, 0xA2, 0x14, 0x02, 0x01, 0x91, 0xFD];
+        byte[] rfPowerReply = [0xFE, 0xFE, 0xE0, 0xA2, 0x14, 0x0A, 0x01, 0x28, 0xFD];
+
+        Assert.Equal(191, IcomCivCodec.DecodeRxRfGainFromResponse(rfGainReply));
+        Assert.Null(IcomCivCodec.DecodeRxRfGainFromResponse(rfPowerReply));
+        Assert.Equal(128, IcomCivCodec.DecodeLevel255FromResponse(rfPowerReply));
+
+        Assert.Equal(0, IcomCivCodec.RfGainPercentToLevel255(0));
+        Assert.Equal(128, IcomCivCodec.RfGainPercentToLevel255(50));
+        Assert.Equal(255, IcomCivCodec.RfGainPercentToLevel255(100));
+        Assert.Equal(255, IcomCivCodec.RfGainPercentToLevel255(double.NaN));
+        Assert.Equal(0.0, IcomCivCodec.Level255ToRfGainPercent(0));
+        Assert.Equal(75.0, IcomCivCodec.Level255ToRfGainPercent(191));
+        Assert.Equal(100.0, IcomCivCodec.Level255ToRfGainPercent(255));
+    }
+
+    [Fact]
+    public void RfScopeViewModel_reads_debounces_and_syncs_rx_rf_gain_without_overwriting_radio()
+    {
+        using var _ = TestUiCulture.Apply(LocalizationCulture.DefaultLanguage);
+        var rig = new StubScopeRigController
+        {
+            IsSpectrumScopeAvailable = true,
+            IsRxRfGainAvailable = true,
+            RxRfGainLevel = 191 // ~75%
+        };
+        var settings = new StubSettingsService();
+        var player = new StubLivePcmAudioPlayer();
+        var now = new DateTime(2026, 12, 20, 18, 50, 0, DateTimeKind.Utc);
+
+        using var vm = new RfScopeViewModel(
+            rig, settings, player, LocalizationService.Instance,
+            frequencies: null, () => null, () => 0.0, () => null, null,
+            utcNow: () => now);
+        vm.OnWindowOpened(startDispatcherTimer: false);
+
+        // Initial open reads from radio and mirrors 75% without writing back.
+        Assert.True(vm.IsRxRfGainAvailable);
+        Assert.Equal(1, rig.RxRfGainRefreshCalls);
+        Assert.Equal(75.0, vm.RxRfGainPercent);
+        Assert.Equal("75%", vm.RxRfGainPercentText);
+        Assert.Empty(rig.RxRfGainSetCalls);
+
+        // Rapid slider drags debounce into a single coalesced write after 80 ms.
+        vm.RxRfGainPercent = 60;
+        now = now.AddMilliseconds(30);
+        vm.ProcessPendingTick();
+        vm.RxRfGainPercent = 40;
+        now = now.AddMilliseconds(50);
+        vm.ProcessPendingTick();
+        Assert.Empty(rig.RxRfGainSetCalls);
+
+        now = now.AddMilliseconds(40);
+        vm.ProcessPendingTick();
+        Assert.Equal([102], rig.RxRfGainSetCalls); // 40% of 255 = 102
+        Assert.Equal("40%", vm.RxRfGainPercentText);
+
+        // Stale radio level (still 191) must NOT snap slider back during 500 ms echo-suppress window.
+        now = now.AddMilliseconds(200);
+        vm.ProcessPendingTick();
+        Assert.Equal(40.0, vm.RxRfGainPercent);
+
+        // Once echo-suppress + 2 s poll window passes, radio front-panel knob change mirrors back.
+        rig.RxRfGainLevel = 255;
+        now = now.AddSeconds(2);
+        vm.ProcessPendingTick();
+        Assert.Equal(100.0, vm.RxRfGainPercent);
+        Assert.Equal("100%", vm.RxRfGainPercentText);
+        Assert.Equal(2, rig.RxRfGainRefreshCalls);
+
+        // Disconnect hides RF gain cleanly and does not write on reconnect.
+        rig.IsRxRfGainAvailable = false;
+        vm.ProcessPendingTick();
+        Assert.False(vm.IsRxRfGainAvailable);
+
+        rig.IsRxRfGainAvailable = true;
+        rig.RxRfGainLevel = 128;
+        vm.ProcessPendingTick();
+        Assert.True(vm.IsRxRfGainAvailable);
+        Assert.Equal(3, rig.RxRfGainRefreshCalls);
+        Assert.Equal(50.0, vm.RxRfGainPercent);
+        Assert.Single(rig.RxRfGainSetCalls);
+    }
+
     private sealed class FakeScopeRigDriver : IRigDriver
     {
         public bool IsConnected { get; private set; }
@@ -331,12 +593,53 @@ public sealed class RfScopeOverlayAndViewModelTests
         public void Dispose() => Stop();
     }
 
+    private sealed class StubLivePcmAudioCapturer : ILivePcmAudioCapturer
+    {
+        private Action<ReadOnlySpan<byte>>? _onPcm;
+
+        public bool IsCapturing { get; private set; }
+        public float Gain { get; set; } = 1.0f;
+        public float PeakLevelToReport { get; set; }
+        public float PeakLevel => IsCapturing ? PeakLevelToReport : 0f;
+        public int StartCalls { get; private set; }
+        public Exception? ThrowOnStart { get; set; }
+
+        public IReadOnlyList<AudioInputDevice> GetInputDevices() => [];
+
+        public void Start(string? deviceId, string? deviceDisplayName, Action<ReadOnlySpan<byte>> onPcm16Le48kHz)
+        {
+            StartCalls++;
+            if (ThrowOnStart is not null)
+                throw ThrowOnStart;
+            _onPcm = onPcm16Le48kHz;
+            IsCapturing = true;
+        }
+
+        public void EmitPcm(byte[] pcmBytes) => _onPcm?.Invoke(pcmBytes);
+
+        public void Stop()
+        {
+            IsCapturing = false;
+            _onPcm = null;
+        }
+
+        public void Dispose() => Stop();
+    }
+
     private sealed class StubScopeRigController : IRigController
     {
         public bool IsSpectrumScopeAvailable { get; set; }
         public bool IsRxAudioAvailable { get; set; }
+        public bool IsTxAudioAvailable { get; set; }
+        public bool IsRxRfGainAvailable { get; set; }
+        public int? RxRfGainLevel { get; set; }
+        public int RxRfGainRefreshCalls { get; private set; }
+        public List<int> RxRfGainSetCalls { get; } = [];
         public List<bool> ScopeEnabledCalls { get; } = [];
         public List<bool> RxAudioEnabledCalls { get; } = [];
+        public List<bool> TxAudioEnabledCalls { get; } = [];
+        public List<bool> PttCalls { get; } = [];
+        public int TxAudioBytesSent { get; private set; }
         public List<(IcomScopeReceiver Receiver, long HalfSpanHz)> CenterSpanCalls { get; } = [];
         public double? LastPassbandDownlinkKHz { get; private set; }
         public long? LastDirectMainHz { get; private set; }
@@ -350,6 +653,14 @@ public sealed class RfScopeOverlayAndViewModelTests
 
         public void SetSpectrumScopeEnabled(bool enabled) => ScopeEnabledCalls.Add(enabled);
         public void SetRxAudioEnabled(bool enabled) => RxAudioEnabledCalls.Add(enabled);
+        public void SetTxAudioEnabled(bool enabled) => TxAudioEnabledCalls.Add(enabled);
+        public bool TrySendTxAudioPcm(ReadOnlySpan<byte> pcm16Le48kHz)
+        {
+            TxAudioBytesSent += pcm16Le48kHz.Length;
+            return true;
+        }
+        public void RequestRxRfGainRefresh() => RxRfGainRefreshCalls++;
+        public void SetRxRfGainLevel(int level0To255) => RxRfGainSetCalls.Add(level0To255);
         public void SetSpectrumScopeCenterSpanHz(IcomScopeReceiver receiver, long halfSpanHz) =>
             CenterSpanCalls.Add((receiver, halfSpanHz));
         public void SetPassbandSatelliteDownlinkKHz(double targetSatelliteDownlinkKHz) => LastPassbandDownlinkKHz = targetSatelliteDownlinkKHz;
@@ -360,7 +671,7 @@ public sealed class RfScopeOverlayAndViewModelTests
         public void PublishContext(RigSettings settings, RigTrackingContext? context, bool reinitializePass = false, bool? catPausedOverride = null) { }
         public void Update(RigSettings settings, RigTrackingContext? context) { }
         public void ApplySelectedCtcss(RigSettings settings, RigTrackingContext? context) { }
-        public void SetPtt(bool transmit) { }
+        public void SetPtt(bool transmit) => PttCalls.Add(transmit);
         public void SetHandshakePtt(bool useRts, bool assert) { }
         public void SetFt4SlotGatedDoppler(bool hold) { }
         public void SetCwTextDopplerHold(bool hold) { }

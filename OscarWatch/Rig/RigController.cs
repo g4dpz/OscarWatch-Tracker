@@ -80,6 +80,13 @@ public sealed class RigController : IRigController, IDisposable
     private IRigDriver? _rxAudioDriver;
     private volatile bool _rxAudioRequested;
     private volatile bool _rxAudioAvailable;
+    private volatile IRigDriver? _txAudioDriver;
+    private volatile bool _txAudioAvailable;
+    private IRigDriver? _rxRfGainDriver;
+    private volatile bool _rxRfGainAvailable;
+    private int _rxRfGainLevel = -1;
+    private int _pendingRxRfGainLevel = -1;
+    private int _rxRfGainReadQueued;
     private string? _connectedKey;
     private string? _downlinkConnectedKey;
     private string? _uplinkConnectedKey;
@@ -516,6 +523,53 @@ public sealed class RigController : IRigController, IDisposable
         Enqueue(new RigCommand(RigCommandKind.SetRxAudioEnabled) { RxAudioEnabled = enabled });
     }
 
+    public bool IsTxAudioAvailable => _txAudioAvailable;
+
+    public void SetTxAudioEnabled(bool enabled)
+    {
+        Enqueue(new RigCommand(RigCommandKind.SetTxAudioEnabled) { TxAudioEnabled = enabled });
+    }
+
+    public bool TrySendTxAudioPcm(ReadOnlySpan<byte> pcmBytes)
+    {
+        var driver = _txAudioDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsTxAudio)
+            return false;
+
+        return driver.TrySendTxAudioPcm(pcmBytes);
+    }
+
+    public bool IsRxRfGainAvailable => _rxRfGainAvailable;
+
+    public int? RxRfGainLevel
+    {
+        get
+        {
+            var v = Volatile.Read(ref _rxRfGainLevel);
+            return v >= 0 ? v : null;
+        }
+    }
+
+    public void RequestRxRfGainRefresh()
+    {
+        if (!_rxRfGainAvailable)
+            return;
+
+        if (Interlocked.CompareExchange(ref _rxRfGainReadQueued, 1, 0) == 0)
+            Enqueue(new RigCommand(RigCommandKind.ReadRxRfGain));
+    }
+
+    public void SetRxRfGainLevel(int level0To255)
+    {
+        if (!_rxRfGainAvailable)
+            return;
+
+        var clamped = Math.Clamp(level0To255, 0, 255);
+        var prev = Interlocked.Exchange(ref _pendingRxRfGainLevel, clamped);
+        if (prev < 0)
+            Enqueue(new RigCommand(RigCommandKind.SetRxRfGain));
+    }
+
     public void SetSpectrumScopeEnabled(bool enabled)
     {
         _scopeRequested = enabled;
@@ -812,6 +866,18 @@ public sealed class RigController : IRigController, IDisposable
 
                 case RigCommandKind.SetRxAudioEnabled:
                     ApplyRxAudioEnabledOnWorker(command.RxAudioEnabled);
+                    break;
+
+                case RigCommandKind.SetTxAudioEnabled:
+                    ApplyTxAudioEnabledOnWorker(command.TxAudioEnabled);
+                    break;
+
+                case RigCommandKind.ReadRxRfGain:
+                    ApplyReadRxRfGainOnWorker();
+                    break;
+
+                case RigCommandKind.SetRxRfGain:
+                    ApplySetRxRfGainOnWorker();
                     break;
 
                 case RigCommandKind.SetMainFrequencyHz:
@@ -1118,6 +1184,8 @@ public sealed class RigController : IRigController, IDisposable
         }
 
         DetachRxAudioDriver();
+        DetachTxAudioDriver();
+        DetachRxRfGainDriver();
         if (!skipSatelliteModeExit)
             ExitSatelliteModeBeforeTearDown();
         _satelliteModeEngaged = false;
@@ -2186,6 +2254,8 @@ public sealed class RigController : IRigController, IDisposable
                 TrySetIcomClockOnce(_driver, key);
                 AttachScopeDriver(_driver);
                 AttachRxAudioDriver(_driver);
+                AttachTxAudioDriver(_driver);
+                AttachRxRfGainDriver(_driver);
                 _connectFailureLog.Reset();
                 _lastConnectError = null;
                 _lastConnectErrorKind = SerialPortConnectErrorKind.None;
@@ -2335,6 +2405,8 @@ public sealed class RigController : IRigController, IDisposable
             TrySetIcomClockOnce(_uplinkDriver, upKey);
             AttachScopeDriver(_downlinkDriver);
             AttachRxAudioDriver(_downlinkDriver);
+            AttachTxAudioDriver(_uplinkDriver);
+            AttachRxRfGainDriver(_downlinkDriver);
 
             _connectFailureLog.Reset();
             _lastConnectError = null;
@@ -4461,6 +4533,8 @@ public sealed class RigController : IRigController, IDisposable
         }
 
         DetachRxAudioDriver();
+        DetachTxAudioDriver();
+        DetachRxRfGainDriver();
         if (driver is null || !driver.SupportsSpectrumScope)
         {
             _spectrumScopeAvailable = false;
@@ -4543,6 +4617,8 @@ public sealed class RigController : IRigController, IDisposable
     private void AttachRxAudioDriver(IRigDriver? driver)
     {
         DetachRxAudioDriver();
+        DetachTxAudioDriver();
+        DetachRxRfGainDriver();
         if (driver is null || !driver.SupportsRxAudio)
         {
             _rxAudioAvailable = false;
@@ -4603,6 +4679,118 @@ public sealed class RigController : IRigController, IDisposable
         catch (Exception ex)
         {
             Log.Debug(ex, "Failed to set network RX audio to {Enabled}", enabled);
+        }
+    }
+
+    private void AttachTxAudioDriver(IRigDriver? driver)
+    {
+        DetachTxAudioDriver();
+        if (driver is null || !driver.SupportsTxAudio)
+        {
+            _txAudioAvailable = false;
+            return;
+        }
+
+        _txAudioDriver = driver;
+        _txAudioAvailable = true;
+    }
+
+    private void DetachTxAudioDriver()
+    {
+        if (_txAudioDriver is { IsConnected: true } prev)
+        {
+            try
+            {
+                prev.TrySetTxAudioEnabled(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Failed to disable network TX audio during detach");
+            }
+        }
+
+        _txAudioDriver = null;
+        _txAudioAvailable = false;
+    }
+
+    private void ApplyTxAudioEnabledOnWorker(bool enabled)
+    {
+        var driver = _txAudioDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsTxAudio)
+            return;
+
+        try
+        {
+            driver.TrySetTxAudioEnabled(enabled);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to set network TX audio to {Enabled}", enabled);
+        }
+    }
+
+    private void AttachRxRfGainDriver(IRigDriver? driver)
+    {
+        DetachRxRfGainDriver();
+        if (driver is null || !driver.SupportsRxRfGain)
+            return;
+
+        _rxRfGainDriver = driver;
+        _rxRfGainAvailable = true;
+    }
+
+    private void DetachRxRfGainDriver()
+    {
+        _rxRfGainDriver = null;
+        _rxRfGainAvailable = false;
+        Volatile.Write(ref _rxRfGainLevel, -1);
+        Interlocked.Exchange(ref _pendingRxRfGainLevel, -1);
+        Interlocked.Exchange(ref _rxRfGainReadQueued, 0);
+    }
+
+    private void ApplyReadRxRfGainOnWorker()
+    {
+        Interlocked.Exchange(ref _rxRfGainReadQueued, 0);
+        if (Volatile.Read(ref _pendingRxRfGainLevel) >= 0)
+            return;
+
+        var driver = _rxRfGainDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsRxRfGain)
+            return;
+
+        try
+        {
+            var vfo = _driver is not null && _useMainSub ? RigVfo.Main : RigVfo.VfoA;
+            driver.SelectVfo(vfo, force: false);
+            if (driver.TryReadRxRfGainLevel(out var level))
+                Volatile.Write(ref _rxRfGainLevel, Math.Clamp(level, 0, 255));
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to read receive RF gain");
+        }
+    }
+
+    private void ApplySetRxRfGainOnWorker()
+    {
+        var level = Interlocked.Exchange(ref _pendingRxRfGainLevel, -1);
+        if (level < 0)
+            return;
+
+        var driver = _rxRfGainDriver;
+        if (driver is null || !driver.IsConnected || !driver.SupportsRxRfGain)
+            return;
+
+        try
+        {
+            var vfo = _driver is not null && _useMainSub ? RigVfo.Main : RigVfo.VfoA;
+            driver.SelectVfo(vfo, force: false);
+            if (driver.TrySetRxRfGainLevel(level))
+                Volatile.Write(ref _rxRfGainLevel, level);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Failed to set receive RF gain to {Level}", level);
         }
     }
 
@@ -4674,6 +4862,9 @@ public sealed class RigController : IRigController, IDisposable
         SetSpectrumScopeEnabled,
         SetSpectrumScopeCenterSpan,
         SetRxAudioEnabled,
+        SetTxAudioEnabled,
+        ReadRxRfGain,
+        SetRxRfGain,
         SetMainFrequencyHz,
         NudgeMainFrequencyHz,
         Disconnect,
@@ -4727,6 +4918,7 @@ public sealed class RigController : IRigController, IDisposable
         public int CwWpm { get; set; }
         public bool ScopeEnabled { get; init; }
         public bool RxAudioEnabled { get; init; }
+        public bool TxAudioEnabled { get; init; }
         public IcomScopeReceiver ScopeReceiver { get; init; }
         public long ScopeHalfSpanHz { get; init; }
         public long TargetFrequencyHz { get; init; }

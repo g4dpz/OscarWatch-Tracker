@@ -9216,4 +9216,34 @@ Aktuell: {1} ({2})</value>
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>Audiofehler: {0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>LAN-PTT &amp; TX-Audio im RF-Scope aktivieren</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>LAN-TX-Zeitlimit (Sekunden, max. 120)</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>Ermöglicht Mikrofon-TX-Audio und CAT-PTT im RF-Scope-Fenster. Stellen Sie MOD Input am Funkgerät vor dem Senden auf MIC,LAN (oder LAN).</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>Mik</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>Eingang</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>RX bei TX stumm</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>TX-Zeitlimit erreicht ({0} s) — automatisch abgeschaltet.</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>TX-Audiofehler: {0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>HF-Verst.</value>
+  </data>
 </root>

@@ -499,6 +499,32 @@ public abstract class IcomCivDriverBase : IRigDriver
         return SendWithAckRetry(IcomCivCodec.EncodeWriteRfPowerCommand(level0To255), "set RF power");
     }
 
+    public bool SupportsRxRfGain => true;
+
+    public bool TryReadRxRfGainLevel(out int level0To255)
+    {
+        level0To255 = 0;
+        if (_transport is null || !IsConnected)
+            return false;
+
+        Thread.Sleep(_catDelayMs);
+        var response = _transport.WriteCommand(IcomCivCodec.EncodeReadRxRfGainCommand(), _catDelayMs);
+        var level = IcomCivCodec.DecodeRxRfGainFromResponse(response);
+        if (level is null)
+            return false;
+
+        level0To255 = level.Value;
+        return true;
+    }
+
+    public bool TrySetRxRfGainLevel(int level0To255)
+    {
+        if (_transport is null || !IsConnected)
+            return false;
+
+        return SendWithAckRetry(IcomCivCodec.EncodeWriteRxRfGainCommand(level0To255), "set RX RF gain");
+    }
+
     public void SetPtt(bool transmit) =>
         SendWithAckRetry(
             transmit ? [0x1C, 0x00, 0x01] : [0x1C, 0x00, 0x00],
@@ -597,6 +623,24 @@ public abstract class IcomCivDriverBase : IRigDriver
             return false;
 
         return _transport.SetAudioStreamEnabled(enabled);
+    }
+
+    public bool SupportsTxAudio => SupportsScopeProtocol && SupportsCatPtt && _transport?.SupportsAudioStream == true;
+
+    public bool TrySetTxAudioEnabled(bool enabled)
+    {
+        if (!SupportsTxAudio || _transport is null || !IsConnected)
+            return false;
+
+        return _transport.SetTxAudioStreamEnabled(enabled);
+    }
+
+    public bool TrySendTxAudioPcm(ReadOnlySpan<byte> pcmBytes)
+    {
+        if (!SupportsTxAudio || _transport is null || !IsConnected)
+            return false;
+
+        return _transport.SendTxAudioPcm(pcmBytes);
     }
 
     public bool TrySetScopeDataOutput(bool enabled)

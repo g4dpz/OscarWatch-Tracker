@@ -40,6 +40,7 @@ public partial class App : Application
     public static IServiceProvider Services { get; private set; } = null!;
 
     private static int _desktopShutdownHandlersRan;
+    private static OscarWatch.Hardware.PttCrashRecovery? _rfScopePttRecovery;
 
     public override void Initialize()
     {
@@ -204,6 +205,7 @@ public partial class App : Application
         services.AddSingleton<OscarWatch.Cw.CwUplinkAlignService>();
         services.AddSingleton<CwViewModel>();
         services.AddSingleton<ILivePcmAudioPlayer, LivePcmAudioPlayer>();
+        services.AddSingleton<ILivePcmAudioCapturer, LivePcmAudioCapturer>();
         services.AddSingleton<RfScopeViewModel>();
         services.AddSingleton<TerminalViewModel>();
         services.AddTransient<TerminalSettingsViewModel>();
@@ -235,6 +237,10 @@ public partial class App : Application
 
         Services.GetRequiredService<SstvPictureUploader>().Start();
         Services.GetRequiredService<OscarWatch.Hardware.PttCrashRecovery>().Start();
+        _rfScopePttRecovery = new OscarWatch.Hardware.PttCrashRecovery(
+            Services.GetRequiredService<IRigController>(),
+            OscarWatch.Hardware.PttSessionMarker.ForRfScope(settingsService.SettingsPath));
+        _rfScopePttRecovery.Start();
 
         LocalizationCulture.ApplyFromSettings(settingsService);
         AppThemeManager.Apply(AppThemeManager.ReadPreferenceFromDisk());
@@ -307,6 +313,8 @@ public partial class App : Application
         {
             SstvViewModel.ReleaseActiveBitmapsOnUiThread();
             SsdvViewModel.ReleaseActiveBitmapsOnUiThread();
+            _rfScopePttRecovery?.Dispose();
+            _rfScopePttRecovery = null;
             OscarWatchHttpClients.DisposeSharedHandler();
             DisposeServices();
         }
@@ -364,6 +372,7 @@ public partial class App : Application
 
         try
         {
+            Services.GetService<RfScopeViewModel>()?.ForceUnkey();
             Services.GetService<MainViewModel>()?.DisconnectHardwareForShutdown();
             WaitForShutdownTask(
                 Services.GetService<ISatelliteLinkBroadcastService>()?.StopAsync(),

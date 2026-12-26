@@ -9216,4 +9216,34 @@
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>音频错误：{0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>在 RF 频谱窗口启用 LAN PTT 与发射音频</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>LAN 发射超时（秒，最大 120）</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>允许在 RF 频谱窗口中通过麦克风音频和 CAT PTT 发射。发射前请将电台的 MOD Input 设为 MIC,LAN（或 LAN）。</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>麦克风</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>输入</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>发射时静音接收</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>已达发射超时（{0} 秒）— 已自动释放 PTT。</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>发射音频错误：{0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>RF 增益</value>
+  </data>
 </root>

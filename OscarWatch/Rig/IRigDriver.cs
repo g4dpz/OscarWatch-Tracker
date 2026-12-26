@@ -88,6 +88,25 @@ public interface IRigDriver : IDisposable
     /// </summary>
     bool TrySetRfPowerLevel(int level0To255) => false;
 
+    /// <summary>True when CAT can read and set receive RF gain (ICOM CI-V 0x14 0x02).</summary>
+    bool SupportsRxRfGain => false;
+
+    /// <summary>
+    /// Read the receive RF gain as a 0–255 relative level (ICOM CI-V 0x14 0x02).
+    /// Returns false when unsupported or the radio did not answer.
+    /// </summary>
+    bool TryReadRxRfGainLevel(out int level0To255)
+    {
+        level0To255 = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Set the receive RF gain as a 0–255 relative level (ICOM CI-V 0x14 0x02).
+    /// Returns false when unsupported or the radio did not acknowledge.
+    /// </summary>
+    bool TrySetRxRfGainLevel(int level0To255) => false;
+
     /// <summary>
     /// Toggle RTS or DTR on the CAT serial port. Returns false when the driver cannot
     /// expose handshake lines (e.g. network Flex, or RTS already used for flow control).
@@ -134,4 +153,13 @@ public interface IRigDriver : IDisposable
 
     /// <summary>Open or close the network receive audio stream.</summary>
     bool TrySetRxAudioEnabled(bool enabled) => false;
+
+    /// <summary>True when the radio and active transport can accept 48 kHz mono PCM16LE transmit audio.</summary>
+    bool SupportsTxAudio => false;
+
+    /// <summary>Open or close the transmit side of the network audio stream.</summary>
+    bool TrySetTxAudioEnabled(bool enabled) => false;
+
+    /// <summary>Send one 48 kHz mono PCM16LE transmit audio chunk over the network audio stream.</summary>
+    bool TrySendTxAudioPcm(ReadOnlySpan<byte> pcmBytes) => false;
 }

@@ -9216,4 +9216,34 @@ Terbaru: {1} ({2})</value>
   <data name="RfScope.AudioFailed" xml:space="preserve">
     <value>Kesalahan audio: {0}</value>
   </data>
+  <data name="Settings.Radio.IcomLanEnablePtt" xml:space="preserve">
+    <value>Aktifkan PTT LAN &amp; audio TX di RF Scope</value>
+  </data>
+  <data name="Settings.Radio.IcomLanTxTimeout" xml:space="preserve">
+    <value>Batas waktu TX LAN (detik, maks 120)</value>
+  </data>
+  <data name="Settings.Radio.IcomLanPttHint" xml:space="preserve">
+    <value>Memungkinkan transmisi audio mikrofon dan PTT CAT dari jendela RF Scope. Atur MOD Input radio ke MIC,LAN (atau LAN) sebelum memancar.</value>
+  </data>
+  <data name="RfScope.Ptt" xml:space="preserve">
+    <value>PTT</value>
+  </data>
+  <data name="RfScope.MicGain" xml:space="preserve">
+    <value>Mik</value>
+  </data>
+  <data name="RfScope.AudioInput" xml:space="preserve">
+    <value>Input</value>
+  </data>
+  <data name="RfScope.MuteRxOnTx" xml:space="preserve">
+    <value>Bisukan RX saat TX</value>
+  </data>
+  <data name="RfScope.TxWatchdogTriggered" xml:space="preserve">
+    <value>Batas waktu TX tercapai ({0} dtk) — dihentikan otomatis.</value>
+  </data>
+  <data name="RfScope.TxAudioFailed" xml:space="preserve">
+    <value>Kesalahan audio TX: {0}</value>
+  </data>
+  <data name="RfScope.RfGain" xml:space="preserve">
+    <value>RF Gain</value>
+  </data>
 </root>
